@@ -165,6 +165,107 @@ class Boot:
         return self.call('AO key '+name, 0x10766e62, struct.pack('<8I', *values),
                          [('scratch', 0), 5, ('scratch', 20)])
 
+    def virtual_panel(self):
+        """Diagnostic replacement for missing factory NVM record 0x18.
+
+        Only the native record signature is copied from the verified guest.
+        All configuration fields are zero. This exercises command submission;
+        it does not supply validated panel geometry, timing or calibration.
+        """
+        result = self.call('virtual panel allocation', 0x1034fe30,
+                           bytes(16), [0x500, 0])
+        address = int(result['return_r0'], 16)
+        if not 0xb1800000 <= address <= 0xbc400000 - 0x500:
+            raise RuntimeError('Panel allocation outside master RAM')
+        data = self.remote.memory(0x107a2b8e, 16) + bytes(0x4f0)
+        assert self.remote.command(f'M{address:x},500:'+data.hex()) == 'OK'
+        self.record(kind='virtual_panel', address=hex(address), size=0x500,
+                    signature='copied from verified guest at runtime',
+                    fields='zero', factory_nvm=False, timings_verified=False)
+        self.call('install diagnostic panel record', 0x104d7376,
+                  struct.pack('<4I', address, 0, 0, 0), [('scratch', 0), 0])
+
+    def menu_cycle(self):
+        """Run the actual menu task, rather than sleeping in its saved context."""
+        r = self.remote
+        if int(r.registers()['r15'], 16) == 0x1044e5b4:
+            thread = self.packet.split('thread:')[1].split(';')[0]
+            assert r.command('Hc'+thread) == 'OK'
+            r.send('s')
+            packet = r.receive()
+            assert r.command('Hc-1') == 'OK'
+            if 'thread:' not in packet:
+                raise RuntimeError('Guest exited during menu step: '+packet)
+            r.command('Hg'+packet.split('thread:')[1].split(';')[0])
+            self.packet = packet
+            pc = int(r.registers()['r15'], 16)
+            if pc in (0x10100004, 0x1010000c, 0x10100010):
+                raise RuntimeError('Guest exception during menu step')
+        self.run_to(0x1044e5b4)
+        self.record(kind='menu_cycle',
+                    state=self.remote.memory(0xb1824f0c, 4).hex(),
+                    input_ring=self.remote.memory(0xb181d308, 8).hex())
+
+    def menu_input_probe(self, keys):
+        """WIP assisted task/input bootstrap; not natural boot or LCD proof.
+
+        No cursor properties or menu row addresses are written. AO publishes
+        press/release packets and Nikon's running menu task handles navigation.
+        Opening the first menu still uses a separate native diagnostic call.
+        """
+        self.boot_to_gui(display_services=True)
+        self.run_to(0x10437a7e)
+        for name, address in [('GUI event worker create', 0x1042b80c),
+                              ('GUI event worker defaults', 0x1042b822),
+                              ('GUI event worker resume', 0x1042b832)]:
+            self.call(name, address, bytes(16), [3])
+        self.call('output control create', 0x1075b76c, bytes(16), [2])
+        self.call('output control defaults', 0x1075b7ca, bytes(16), [2])
+        self.virtual_panel()
+        # This constructor owns the event waited on by the output-layer path.
+        self.call('GUI output layer create', 0x105784c8)
+        self.call('GUI output layer defaults', 0x105785e8)
+        self.call('GUI output layer resume', 0x1057862c)
+        self.call('output control resume', 0x1075b7f6, bytes(16), [2])
+        self.call('GUI event translation defaults', 0x104bf1aa)
+        self.call('GUI timer defaults', 0x10633e58)
+        self.call('GUI page stack', 0x1063c1b8)
+        # AppC and GuiMnu share an event channel. Finish AppC before starting
+        # GuiMnu, so it cannot consume the menu's queued key packets.
+        self.call('AppC leave request', 0x10437aa8)
+        self.call('settle leave request', 0x103dc538, bytes(16), [1000])
+        self.call('GuiMnu resources', 0x1044e32a)
+        self.call('GuiMnu create', 0x1044e304)
+        self.call('GuiMnu resume', 0x1044e35c)
+        self.call('GuiMnu start', 0x103fabb2, bytes(16), [0xb1824ea0, 0])
+        self.run_to(0x1044e584)
+        self.call('diagnostic native menu open', 0x1044eca8, bytes(16), [0])
+        self.call('menu display mode request', 0x10652dc2, bytes(16), [1, 3])
+        self.call('input ring create', 0x1053a9e4)
+        self.call('input translation defaults', 0x1053aa20)
+        self.call('diagnostic GUI input callback', 0x1038b7c2,
+                  bytes(16), [0x1044e5cf, 0])
+        for name, address in [('input worker create', 0x10201768),
+                              ('input worker defaults', 0x1020179c),
+                              ('input worker resume', 0x102017c4)]:
+            self.call(name, address, bytes(16), [1])
+        self.call('input callback enable', 0x1038b7fc)
+        # The original boot power packet predates input-worker creation. AO
+        # preserves the live worker's state, so republish power before keys.
+        power = bytearray(self.remote.memory(0xb1f7a720, 0x34))
+        power[1] |= 2
+        self.call('live input power on', 0x1038b804, bytes(power), [('scratch', 0)])
+        self.call('settle input publisher', 0x103dc538, bytes(16), [1000])
+        self.screenshot('menu-top-level')
+        for number, key in enumerate(keys, 1):
+            self.key(key)
+            self.menu_cycle()
+            self.screenshot(f'key-{number:02d}-{key}')
+        self.record(kind='scope', milestone3=False, cursor_override=False,
+                    first_menu_open='native diagnostic call',
+                    input='native AO press/release plus GUI callback bridge',
+                    lcd_scanout_verified=False, camera_verified=False)
+
     def menu_probe(self, output_services=False, menu_cursor=None):
         """WIP: native menu rendering; currently blocks before verified scanout/input."""
         self.boot_to_gui(display_services=True)
@@ -231,14 +332,25 @@ def main():
     parser.add_argument('--menu-probe', action='store_true', help='WIP native-menu diagnostic; expected to stop at a blocker')
     parser.add_argument('--output-services', action='store_true', help='also initialize native output-control workers (requires --menu-probe)')
     parser.add_argument('--menu-cursor', type=int, choices=range(7), help='diagnostic saved tab selection, not key navigation (requires --menu-probe)')
+    parser.add_argument('--menu-input-probe', action='store_true',
+                        help='WIP native navigation with diagnostic zero-field panel record')
+    parser.add_argument('--keys', nargs='+',
+                        choices=['menu', 'left', 'right', 'up', 'down', 'ok'],
+                        help='AO press/release sequence (requires --menu-input-probe)')
     args = parser.parse_args()
     if args.menu_cursor is not None and not args.menu_probe:
         parser.error('--menu-cursor requires --menu-probe')
     if args.output_services and not args.menu_probe:
         parser.error('--output-services requires --menu-probe')
+    if args.menu_input_probe and (args.menu_probe or args.menu_cursor is not None):
+        parser.error('--menu-input-probe is separate from --menu-probe/--menu-cursor')
+    if args.keys and not args.menu_input_probe:
+        parser.error('--keys requires --menu-input-probe')
     boot = Boot(args.master, args.output)
     try:
-        if args.menu_probe:
+        if args.menu_input_probe:
+            boot.menu_input_probe(args.keys or [])
+        elif args.menu_probe:
             boot.menu_probe(output_services=args.output_services, menu_cursor=args.menu_cursor)
         else:
             boot.boot_to_gui()
@@ -246,7 +358,7 @@ def main():
         boot.record(kind='failure', error_type=type(error).__name__, error=str(error),
                     incomplete_call=probe.ACTIVE_FIXTURE, registers=boot.remote.registers(),
                     milestone3=False)
-        if args.menu_probe:
+        if args.menu_probe or args.menu_input_probe:
             boot.screenshot('menu-top-level-gui-blocked')
         raise
     finally:

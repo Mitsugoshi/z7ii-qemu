@@ -2903,6 +2903,15 @@ static uint64_t z7_unknown_read(void *opaque, hwaddr addr, unsigned size)
 {
     Z7LabState *s = opaque;
     int index = z7_early_index(addr);
+    if (s->z72_profile && size == 4 && addr >= 0x41017d60 &&
+        addr <= 0x41017d68 && !(addr & 3)) {
+        /* C 1.70-r5 probes its slave-state record through the peer alias.
+         * A missing second EXPEED has no request, status or image to publish.
+         * This read-only unavailable record does not acknowledge a peer or
+         * expose the rest of the peer window. Writes remain unmodeled. */
+        z7_mmio_trace(addr, size, false, 0);
+        return 0;
+    }
     if (s->z72_profile && size == 4 && addr >= 0x24020000 && addr <= 0x24020024) {
         unsigned off = addr - 0x24020000;
         /* Empty receive FIFO. No peer availability or response is invented. */

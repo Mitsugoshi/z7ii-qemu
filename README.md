@@ -1,8 +1,11 @@
 > **Nikon Z 7II (C 1.70) machine: early work.** This fork adds a Z 7II machine to
 > WonderLantern's [z7-qemu](https://github.com/WonderLantern/z7-qemu). It decodes
 > and boots your own C 1.70 update file, and Nikon's firmware draws its native
-> menus. Button input, live view and the second EXPEED 6 processor are not done
-> yet. No Nikon firmware is included. Part of [Aspeculum](https://github.com/Mitsugoshi/Aspeculum).
+> menus, which you can navigate with emulated MENU, arrow and OK keys. It also
+> boots JKWTCN's [z7ii-extensions](https://github.com/JKWTCN/z7ii-extensions)
+> `1.70-r5` host and loads its modules, so their menu rows can be checked
+> before a camera test. Boot still needs assistance; LCD scanout, live view
+> and the second EXPEED 6 processor are not done yet. No Nikon firmware is included. Part of [Aspeculum](https://github.com/Mitsugoshi/Aspeculum).
 > See [docs/z7ii.md](docs/z7ii.md).
 
 # Independent Nikon Z 7II QEMU port

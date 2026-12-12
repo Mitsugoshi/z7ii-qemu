@@ -1,72 +1,179 @@
 # Z 7II C 1.70 QEMU checkpoint
 
-## Milestone 3 WIP - native menu pages drawn; LCD/input incomplete
+## Milestone 4 - r5 host and three full modules loaded
 
-Milestone 2 is committed as `8d8fb36`. Continuing past it now draws readable
-Nikon Playback and Setup menu pages through native firmware graphics commands.
-Milestone 3 is NOT passed: no main shooting screen, no verified LCD scanout, and
-no verified MENU/arrows/OK navigation. Only two of the requested screen states
-were obtained, through explicit diagnostic native menu requests.
+Milestone 4 PASSED in the assisted emulator. Reviewed WIP 8398875: its nine-line
+peer-alias read stub is limited to three aligned state words and returns zero
+(unavailable). Native QEMU rebuild PASS. No peer acknowledgment or slave image
+execution was added. Both master SoC cores remain distinct from the absent E6.
 
-Private screenshots (visually inspected; do not commit):
-- `.local/z72/menu-probe01/menu-top-level-gui-blocked.png` - Playback menu.
-- `.local/z72/setup-probe01/menu-top-level-gui-blocked.png` - Setup page.
+Built the unmodified reference tools/build.py from the verified original C 1.70
+package, locally only. The complete r5 package SHA-256 matches the published
+R5_PACKAGE_SHA in upstream tools/build.py at v0.33.0 (3fa532f):
+`5620bc096b66f702106156711cbd0994bc876408081727b5dab1f1e0d8c9d91e`.
+Master: `49d8526e6d3f872660ab408887ff62a51b4170aae650e24e5af4baf2ed4a8bc3`.
+Slave: `495b5fffbf4ace89ab5fc9274f3c3ad372d351533c8d188d4d1e243e8729b6b7`.
+All input/member/trailer CRC, exact output and roundtrip checks passed. The
+published package includes a slave host; only its master member was emulated.
+Published constants: https://github.com/JKWTCN/z7ii-extensions/blob/3fa532fc5b5ffed6bdbecb805f6b612efd6515eb/tools/build.py
 
-These are the 720x480 native GPU GUI surface, not established LCD scanout.
-The Setup run uses the native saved-cursor property (0x3b07 = 4), not arrow
-input. The AO MENU decoder returns 1 but does not open the menu in this incomplete
-application lifecycle. The helper has C 1.70 bindings for arrows/OK, unverified.
-There is no host-painted UI, guest-code patch, slave execution or peer ack.
+Read-only Git archive snapshots, with original licenses, were used for full
+master-module builds (no feature filtering or source edits):
+- v0.33.0: `3fa532fc5b5ffed6bdbecb805f6b612efd6515eb`, 655404 bytes,
+  SHA-256 `1d7b1e2f80e7641b6165b61855723c4c682e884b6edd46eb088cb8c62766f04b`.
+  Also matches that tag's releases/latest/SHA256SUMS.
+- native-menus: `d63965b4366f1f3f1cde55c4ab328f31475829c7`, 655980 bytes,
+  SHA-256 `1498213aa6b09d6782fcc643007e02e697e521ebba8a069a8fde61f4635a36b2`.
+- starlight-view: `042166e658d89974857d6fdfb29aa27e7a7d54ef`, 658464 bytes,
+  SHA-256 `3c12bbd4ebc422f597ba736b60bdda78ecebca73c1eeb76b12a16d3b7aa2abdc`.
 
-Reproduce with a fresh, nonexistent output directory:
+All three return host diagnostic LOADED (11), module result 0, through the real
+r5 allocation/CRC/relocation/module-entry path. tools/z72_host.py validates the
+exact host hash and module header/CRC, applies the host overlay before boot,
+then uses the accepted native GUI/input bootstrap. It creates missing native
+worker objects/registrations without resuming capture workers, supplies three
+explicit AppC readiness bytes, and exposes only Z72APP.BIN using read-only GDB
+filesystem entry shims. Configuration reads see absent files and use module
+defaults; write-open fails. This validates host/module execution and native GPU
+menus, not a physical SD controller, autonomous boot, or camera installation.
+No diagnostic saved-cursor override, module success bypass or host-painted UI.
+
+Private evidence and screenshots (all ignored; never commit):
+- `.local/m4/baseline01/evidence.json`, `key-06-right.png`: v0.33.0 Setup rows.
+- `.local/m4/native-menus02/evidence.json`, `key-06-right.png`: native-menus Setup
+  rows reached by the same left/down/down/down/down/right sequence.
+- `.local/m4/baseline02/key-09-ok.png` and
+  `.local/m4/native-menus02/key-09-ok.png`: Custom photo DISP submenu, reached
+  by two more down presses and OK. Both matching English pairs are byte-identical
+  PNGs; these captures do not demonstrate a font or compact-summary difference.
+- `.local/m4/starlight01/key-06-right.png`: Starlight view (photo Lv), OFF, at
+  the top of Setup. Its evidence.json records the separate module identity.
+- `.local/m4/native-menus01/`: additional row navigation and MENU return.
+- `.local/m4/r5-package.bin.json`, build-host.log and sources.json: private build
+  receipts. No build outputs or source snapshots are tracked.
+
+Reproduction and toolchain adapter: see docs/z7ii.md, milestone 4. The reference
+checkout is untouched (its other job's selected branch remains screenshots).
+Second E6 still needs a separate reset/memory/MMU, peer window/mailbox ownership,
+availability/IRQ, coherent publication and timeouts. The narrow zero state read
+lets the r5 host skip its slave-module path; it cannot test any dual-E6 feature.
+Validation: native QEMU rebuild; five fresh host/module capture runs; module
+header/CRC rejection checks and Python compilation PASS. The public LLVM adapter
+reproduces the exact r5 package and published v0.33.0 module hashes. Source diff
+checks PASS; Graphify graph refreshed locally and remains ignored.
+LCD source planes and shooting application lifecycle remain unfinished. No
+camera, card/E:, flash, push, or reference-checkout writes occurred.
+
+
+## LCD/shooting follow-up after milestone 4 - WIP
+
+A fresh stock-assisted run with Z7_CAPTURE_TRACE=1 and Z7_LCD_SCANOUT_TEST=1
+completed Setup navigation, a 1000-tick settle, MENU exit request and another
+1000-tick settle without a fixture failure. Private evidence:
+`.local/m4/display-followup01/evidence.json`, qemu.log, setup-gpu.png and
+`after-menu.png`. The latter still shows Setup without the row highlight; it
+is not a shooting screen. No LCD scanout frame was logged. Display MMIO shows
+control/grid configuration, but no source-plane format/dimensions/stride or
+source-address writes. No C/model behavior was changed in this follow-up.
+
+Private verified-ROM inspection identifies two native submission paths:
+- 0x104482d8: image descriptor r0, bank/update flag r1; derives source addresses
+  from descriptor +0xf0/+0xf4 and invokes 0x1046c354, then derives geometry via
+  0x1044abae and submits it through 0x1046c3c2.
+- 0x104da5f6: analogous path using 0x104dd42c for address offsets and
+  0x104da552 for geometry, followed by the same low-level source setters.
+Neither path is established as active in the assisted menu lifecycle. Trace the
+native producer/consumer handoff before calling these with any descriptor. Do
+not invent source addresses, panel timings or frame-completion acknowledgments.
+The inherited experimental scanout also assumes a 1024x682 YUV source; its
+applicability to this camera's menu output remains unverified. Missing factory
+panel data and AppC lifecycle remain blockers, independently of module loading.
+
+## Milestone 3 WIP - native key navigation without cursor override
+
+Current work is on public-source branch `main`, based on the clean publication
+commit `b5fac03`. Local `dev` is historical/private work; never push it. The
+owner approves each push. No push is authorized or performed here.
+
+Milestone 3 is NOT passed: LCD scanout and initial MENU opening from the shooting
+application are still incomplete. The shooting screen has not been reached.
+There is now reproducible native arrow/OK navigation and MENU back navigation.
+No saved-cursor property is used by the new input probe; no UI is host-painted.
+
+Private screenshots from `.local/z72/native-input02/` (do not commit):
+- `menu-top-level.png`: native Playback menu, initial diagnostic menu opening.
+- `key-05-down.png`: Setup tab reached with left and four down presses.
+- `key-10-ok.png`: Language submenu reached with right, three down, then OK.
+- `key-12-menu.png`: MENU returns from Language to the Setup page.
+
+The separate `.local/z72/native-input-up01/key-01-down.png` and `key-02-up.png`
+show the highlight moving down to Playback folder and back up to Delete.
+These captures are the 720x480 GPU GUI surface, NOT validated LCD scanout.
+Evidence JSON records every assistance call, key, menu cycle and screenshot.
+
+Reproduce in a fresh, nonexistent private output directory:
 ```
-python tools/z72_boot.py --menu-probe --output .local/z72/NEW-MENU
-python tools/z72_boot.py --menu-probe --menu-cursor 4 --output .local/z72/NEW-SETUP
-python tools/z72_boot.py --menu-probe --output-services --output .local/z72/NEW-OUTPUT
+python tools/z72_boot.py --menu-input-probe --output <PRIVATE_OUTPUT> --keys left down down down down right down down down ok up menu
 ```
-All three are WIP diagnostics, expected to exit nonzero at the recorded blocker.
-Evidence JSON retains the unfinished fixture and register context; QMP captures
-the guest surface before the owned process is terminated. Timeouts interrupt
-before querying GDB. Exception-vector breakpoints stop before Nikon's logger.
+This is diagnostic startup assistance, including a zero-field virtual panel
+record. It does not establish natural boot, a physical panel profile, or a
+controller protocol implementation. AO publishes native press/release packets;
+a diagnostic callback bridge passes them to Nikon's own running menu task.
+Initial menu opening is still a separate native call. MENU is verified as a
+submenu back action; opening MENU from a shooting screen remains unverified.
+The older `--menu-probe --menu-cursor` path remains explicitly diagnostic and
+is not used by the new captures.
 
-Findings and next blockers:
-- Create/default/resume the graphics worker before AppC; late context creation
-  invalidates active graphics state. Full native create 0x1054bdea/default
-  0x1054be34 includes bitmap cache, raster callbacks and synchronization.
-- Native GUI event worker wrappers 0x1042b80c/822/832 (phase 3) remove the AppC
-  queue allocation fault. GuiMnu needs resource registration 0x1044e32a before
-  create/resume/start; otherwise its page registry is null.
-- Without output-control services, menu-open 0x1044eca8 draws the complete GUI
-  page, then blocks in an output request. `.local/z72/menu-probe01/evidence.json`
-  and setup-probe01 record this: 218/227 GPU draws respectively, zero unsupported.
-- Output-control phase-2 wrappers 0x1075b76c/7ca/7f6 advance that request but hit
-  a data abort in exploratory render26: ABT LR 0x1048186c, faulting load at
-  0x10481864. The bounded output-probe01 times out earlier in the output path;
-  it does not independently reproduce that abort. The panel config
-  pointer at *(b18084f8 + 4) is present but its pointee is zero. Native
-  0x1048178c installs the panel parameters; 0x10448c3a supplies them through the
-  output-control config path. Trace that producer/default-data branch next.
-  Do not insert arbitrary panel timing or advertise second-EXPEED readiness.
-- After completing the output config path, verify actual scanout descriptors,
-  finish native input dispatch, and initialize the shooting GUI. The inherited
-  LCD conversion/cadence model is experimental and not bit-accurate.
+Findings implemented in the probe:
+- Native GUI output-layer create/default/resume (0x105784c8/105785e8/1057862c)
+  creates the missing synchronization object. With it, menu-open 0x1044eca8
+  returns normally instead of waiting on the absent layer event.
+- Factory NVM record 0x18, length 0x500, is missing from the update package.
+  The zero panel pointer caused the earlier abort at 0x10481864. The opt-in
+  input probe allocates a diagnostic replacement, copies only the record
+  signature from the verified guest at runtime, zeros all remaining fields,
+  and installs it through 0x104d7376. No record bytes are embedded in source.
+  Native panel command submission runs, but timing/calibration are unverified.
+- GUI page stack 0x1063c1b8, timer defaults 0x10633e58, translation defaults
+  0x104bf1aa, input ring 0x1053a9e4 and translator 0x1053aa20 are needed.
+- Input-worker phase-1 create/default/resume must run, not just resume. Republish
+  power-on after the worker exists: otherwise AO preserves a power-off state,
+  and native menu event 1 requests an exit before queued arrows are processed.
+- AppC and GuiMnu share an event channel. Request AppC leave before starting
+  GuiMnu so AppC does not consume the menu packets. Full application lifecycle
+  handoff still needs implementation; a second MENU requests AppC but does not
+  produce the shooting screen in this assisted bootstrap.
+- A delay fixture runs in the paused task's context. It lets other workers run
+  but does not execute that task's event loop. The input probe explicitly runs
+  the native menu cycle after each key, preserving exception-vector stops.
 
-Private exploratory runs render12..26 explain the constructors/failures; they
-are not milestone-3 pass evidence. The committed tool replaces those scratch
-scripts with bounded, reproducible menu probes. M2 recheck in
-`.local/z72/milestone2-02` passes with the new tool. No C changes since M2.
+Remaining presentation work: the inherited LCD model expects valid source
+plane addresses, dimensions and formats. `.local/z72/display-trace01/` enables
+both capture MMIO tracing and the experimental LCD timer: native grid/output
+configuration is observed, but source-plane descriptors are not submitted and
+there is no LCD scanout frame. Direct QMP/GDB MMIO debug reads are unavailable;
+use the private trace, not zero-filled bytewise pmemsave output, as evidence.
+Do not substitute the GPU probe for proof of LCD presentation. Inspect the C
+1.70 display-driver range around 0x1046bfaa/1046c3c2 and native output handoff.
 
-Checks for this WIP: Python compilation, repeat M2 entry, visual inspection of
-both GUI pages, source diff check and publication inventory/history audit. The
-output-control probe verifies the blocker, not a successful boot. Graphify is
-refreshed locally and ignored. Prior native rebuild/load/hash checks and 351
-synthetic renderer checks belong to M2; no broader camera claim follows.
+Checks: bounded native input probes complete without exception/timeout; visual
+inspection confirms Setup, Language, MENU back and down/up highlight movement;
+Python compilation and source diff checks pass. No C changes or native rebuild
+in this checkpoint. Previous rebuild/load and 351 renderer checks remain M2
+results. Publication inventory/history audit and local Graphify refresh are
+recorded with the WIP commit.
 
-Second EXPEED stays absent. Future work still needs slave-image reset/memory,
-mailbox/window ownership, availability and IRQ handshakes, coherent transfers
-and timeout semantics. These have not been replaced with synthetic peer replies.
-No camera/card/E:, flashing, pushing, public repo, module-host work or writes to
-the MIT reference checkout occurred.
+Milestone 4 has not been built or loaded. The reference `native-menus` checkout
+was read only; its builder requires clang, lld, llvm-objcopy and llvm-nm. No
+complete clang toolchain was found on the checked native build paths. Keep all
+future reference snapshots, host/module outputs and firmware outside tracked
+files, and never flash them.
+
+Second EXPEED remains absent/stubbed, with no peer readiness or acknowledgments.
+It still needs independent slave reset/memory/MMU, mailbox/window ownership,
+availability/IRQ handshakes, coherent transfer/cache publication and timeouts.
+No camera, card/E:, flashing, pushing, reference-checkout writes or license
+mixing occurred. Runtime evidence remains ignored and private.
 
 ## Milestone 2 - first native GUI initialization reached
 

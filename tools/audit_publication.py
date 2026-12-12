@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = 'publication-manifest.json'
 FILES = {
     'AGENTS.md','HANDOFF.md','docs/z7ii.md','qemu/nikon-z7ii.c',
-    'tools/z72_firmware.py','tools/z72_load_check.py','tools/z72_boot.py',
+    'tools/z72_firmware.py','tools/z72_load_check.py','tools/z72_boot.py','tools/z72_host.py','tools/z72_llvm.py',
     '.gitattributes','.gitignore','.github/workflows/ci.yml',
     'COPYING','LICENSES/QEMU-LICENSE.txt','NOTICE.md','CONTRIBUTING.md',
     'README.md','README.zh-CN.md','requirements.txt',

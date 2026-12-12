@@ -58,9 +58,12 @@ The earlier `z72-main.bin` matches the decoded master with CRC bytes removed;
 `nikon-z7ii` remains the paused load-only checkpoint. `nikon-z7ii-boot` adds
 startup RAM, controllers and the inherited functional graphics/peripheral model.
 Milestone 2 reaches native GUI initialization with explicit GDB startup assistance.
-The WIP `tools/z72_boot.py --menu-probe` draws readable native Playback/Setup GUI
-pages but then blocks in output control; LCD scanout, key navigation and the main
-shooting screen are incomplete. See HANDOFF.md for exact evidence and commands.
+The WIP `tools/z72_boot.py --menu-input-probe` initializes the output layer and
+uses a diagnostic zero-field panel record. Native arrows reach Setup, OK opens
+Language and MENU returns to Setup, without the saved-cursor override. Initial
+menu opening still uses a native assistance call; LCD scanout and the shooting
+screen remain incomplete. The older `--menu-probe` retains its earlier blockers.
+See HANDOFF.md for private evidence paths, reproduction and limitations.
 No natural power-on or module host support is established. Cortex-A15 follows the
 Z7 baseline and remains a modeling assumption. The boot profile runs both cores
 within the master SoC for RTOS rendezvous. The load-only profile parks core1.
@@ -85,3 +88,58 @@ leave the entire second EXPEED absent, without synthetic acknowledgements.
 `host/platform.h` supplies master native allocation/release, delay/tick and
 cache-invalidate bindings; these differ from Z7. Later GUI/host work must use
 those C 1.70 bindings and inspect the corresponding instructions locally.
+
+## Milestone 4: exact r5 host and private module screenshots
+
+Use immutable Git archive snapshots of the reference revisions recorded in
+HANDOFF.md, extracted into private output directories. Do not switch or modify
+the shared reference checkout. Preserve its MIT and font licenses in snapshots.
+The tools below are independent GPL emulator tooling; no reference source or
+firmware bytes are vendored into this repository.
+
+With clang/lld/llvm-objcopy/llvm-nm already on PATH, run the reference builders
+directly. The Windows adapter can instead use Zig's bundled clang/lld plus an
+explicit LLVM objcopy. It changes executable resolution and supplies the text
+symbol listing required by the host builder, without editing the reference:
+
+```
+python tools/z72_llvm.py --zig <ZIG_EXE> --objcopy <LLVM_OBJCOPY_EXE> <V0330_SNAPSHOT>/tools/build.py --stock-package <VERIFIED_STOCK_PACKAGE> --output <PRIVATE_R5_PACKAGE>
+python tools/z72_llvm.py --zig <ZIG_EXE> --objcopy <LLVM_OBJCOPY_EXE> <REFERENCE_SNAPSHOT>/extensions/build_modules.py --output <PRIVATE_MODULE>
+```
+
+The package builder validates its input SHA/CRCs, exact published r5 output
+hashes and roundtrip. Extract only its master for emulation using the same
+reference builder's validated container routines (run this private script with
+snapshot, package and new output path arguments):
+
+```python
+import hashlib, importlib.util, sys
+from pathlib import Path
+snapshot, package, output = map(Path, sys.argv[1:])
+sys.path.insert(0, str(snapshot / 'tools'))
+spec = importlib.util.spec_from_file_location('reference_build', snapshot / 'tools/build.py')
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+raw = package.read_bytes()
+assert hashlib.sha256(raw).hexdigest() == build.R5_PACKAGE_SHA
+members = build.container_members(b' ' * 32 + build.transform_payload(raw[64:]))
+master, = [data for name, data in members if name.startswith(b'eg1840_mas_')]
+assert hashlib.sha256(master).hexdigest() == build.R5_MASTER_SHA
+with output.open('xb') as stream:
+    stream.write(master)
+```
+
+The emulator keeps its exact original-stock board guard. The host harness first
+loads stock, then overlays and reads back only differing r5 chunks before guest
+execution. No slave code is mapped or executed. Run each module in a fresh output
+directory; output includes private evidence.json, QEMU log and native GPU PNGs:
+
+```
+python tools/z72_host.py --master <ORIGINAL_MASTER> --host <R5_MASTER> --module <PRIVATE_MODULE> --output <NEW_PRIVATE_RUN> --keys left down down down down right down down ok
+```
+
+The first six keys reach Setup. The last three open Custom photo DISP pages for
+the baseline/native-menus builds. Use just the first six for starlight-view's
+first Setup row. Read HANDOFF.md for precise assistance, filesystem scope and
+captured comparisons. These are GPU-surface screenshots; LCD scanout remains
+unverified. Settings writes are unavailable and no camera/card is involved.
