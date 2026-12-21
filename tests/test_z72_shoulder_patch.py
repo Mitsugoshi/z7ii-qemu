@@ -251,6 +251,20 @@ class FirmwarePatchTest(unittest.TestCase):
         self.assertTrue(report['spare_bytes_nonzero'])
         self.assertEqual(report['mismatches'], [])
         self.assertGreater(report['stock_redraws'], 200)
+        self.assertEqual(report['stock_faults'], 0)
+        self.assertEqual(report['states_compared'], report['states'])
+
+    def test_null_glyph_descriptor_reads_flash_alias(self):
+        # Digit codes 11/12 in 0x5B-0x5D can make the glyph lookup return 0;
+        # the descriptor read then lands in the flash alias at 0x0.
+        states = zp.equivalence_states(zi.field_values(), 320)
+        aliased = zp.equivalence(self.image, states, self.patch)
+        self.assertGreater(aliased['alias_read_states'], 0)
+        bare = zp.equivalence(self.image, states, self.patch, flash_alias=False)
+        self.assertGreater(bare['stock_faults'], 0)
+        self.assertEqual(bare['alias_read_states'], 0)
+        self.assertEqual(bare['states_compared'], bare['states'] - bare['stock_faults'])
+        self.assertEqual(bare['mismatches'], [])
 
     def test_histogram_matches_reference(self):
         report = zp.histogram_check(self.image, zi.field_values(), 40, patch=self.patch)

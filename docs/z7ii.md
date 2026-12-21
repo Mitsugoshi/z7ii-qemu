@@ -449,10 +449,20 @@ handler, with state carried between frames:
   repeats and spare-only changes. Framebuffer, validator result, mode, compare
   result, redraw, compose/flush counts and MCU errors are identical in every
   state: 0 mismatches.
-  - 23 of the 400 random states fault in stock code (Unicorn unmapped read) and
-    fault identically when patched. The faulting states need a digit value of 11
-    or 12 in 0x5B-0x5D together with particular 0x59/0x5A selectors. Whether
-    MAIN can produce that combination is unknown [I].
+  - NULL glyph descriptor: with a digit value of 11 or 12 in 0x5B-0x5D and
+    particular 0x59/0x5A selectors, the glyph lookup 0x0802D2B0 returns 0 and
+    0x0802D3A4 reads a descriptor at address 0x0-0x7 [C]. With address 0
+    unmapped, 23 of the 400 states faulted in Unicorn on both sides; the
+    M3 run counted those fault pairs as matches, so they were not compared.
+    The renderer now maps a read-only alias of the executed image at 0x0
+    (`flash_alias`, default on), because a Cortex-M with flash at 0x08000000
+    normally aliases boot flash there and reads vector-table bytes instead of
+    faulting [I]. With the alias, all 400 states are compared
+    (`states_compared` 400, `stock_faults` 0, 21 states read the alias) with 0
+    mismatches [C]; reads of the alias are reported per frame as
+    `alias_reads`. With `flash_alias=False`, faulting pairs are excluded from
+    `states_compared` (377 of 400). Whether MAIN can produce that combination
+    is unknown [I].
 - **Signature present:** 40 random valid states with random bins. Each page
   equals `reference_page()`, which draws the bars pixel by pixel in Python over
   the stock frame, and rows 26-95 equal stock. Every bin change redraws, and the

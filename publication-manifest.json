@@ -21,7 +21,7 @@
     "docs/research-notes.md": "da6ed765f2f343972b682e59820d553f7e8948e73119506437ff54619ddb7557",
     "docs/testing.md": "245779851cec9f32ffb7477f70e0d4ac72b291faa93b2c02240b4b9dd09501c8",
     "docs/usage.md": "870a0e09764272c5f6eae662b0749a0d091d4adaf9cf4b8d3bc0dd00ed27cf19",
-    "docs/z7ii.md": "05d28aff328efece4afe84d21d0b934ffdcb9e90c14e121589a5bcf2db428c13",
+    "docs/z7ii.md": "92c4fffe6487bb3997bb8b05cfe38d571b1215f14bd3808ab90de22f5b4bec05",
     "qemu/nikon-z7-gpu.h": "95dd29a9665ef628331500411c1a05d8969dc65b43651c98bf14be19e1b842cd",
     "qemu/nikon-z7-isp-pixels.h": "ab83ae53c2638310f1843648f135685739f9e443d9c8c9f5abbd85ac28e6a262",
     "qemu/nikon-z7-isp.h": "a299243907fbd9353b884a54fd70ec843a5b71fa71326abeda3b9f85c716e0c9",
@@ -39,7 +39,7 @@
     "tests/test_shoulder_observer.c": "638c9b54d9636622b642b3e06ea3ffc0f0a00064dd4785561e5a299af02c8dc9",
     "tests/test_smoke_qemu.py": "f110f31be12b09aa86fb58da11e356d4eb7cc7b04f9a73666e57457bfd80f3c0",
     "tests/test_z72_shoulder.py": "1012abc4de9de64d73683609a3e2199d2a0dd0f743ac5682347776245a025f30",
-    "tests/test_z72_shoulder_patch.py": "50e85a95fb6c0fa7097e4ac00a7fdb4dd7a9d0d46e039c28f2e8e037ace4dcc1",
+    "tests/test_z72_shoulder_patch.py": "db3fda57e45f0f74c010314cb905ebb8046c57b7d0016dda9c07aefdeddc3c27",
     "tools/audit_publication.py": "486ad9d9c7c5cd6e0ea3dfb4f5096a0cda55c730a5db5c1e656a4bbdac7f3f83",
     "tools/build.py": "a8bf0dbb84ae9a21f8fa934c57c2666871d2c309d62b3e79a40c19419df2b883",
     "tools/capture_diagnostics.py": "0c2fb5be043a15f04930ea596d2ddc718a3b7e26582852fc9141936d79faf1e7",
@@ -60,8 +60,8 @@
     "tools/z72_host.py": "5218120b64a1fb949ca3e08636de172b50d98dc51cf3f6714e6a9cd5eb0f2a28",
     "tools/z72_llvm.py": "15dfb74e2ddc017c42d4e5af9e43855d8fbe5ad073fcd265ea430cb184597158",
     "tools/z72_load_check.py": "13f686b065aa5c72d00cf8e6beb533e650c305c7ee526ff0f026e57b509d961d",
-    "tools/z72_shoulder.py": "cfc1be7cbea81d7f31bc6ea5a7cc1501e6ef82e3bc813452c9f11abace296684",
+    "tools/z72_shoulder.py": "a9d2f6361a3c714370592b5226a4e84c43bc5ed1c40b420df217bde88f536b5c",
     "tools/z72_shoulder_inject.py": "d501180d6e79c2dc687a626eb8f904f722b556310b5c79acd8aa42399c3a4ae5",
-    "tools/z72_shoulder_patch.py": "49f66b738f626bef18848c694f4158c1b775e0778056a878148128a61e2b4f4d"
+    "tools/z72_shoulder_patch.py": "95823c624cc7391d818e54131c02d7fb31845b44ba1e6a6b3f77305e09756668"
   }
 }

@@ -545,24 +545,32 @@ def run_pair(stock, patched, payload):
 
 
 COMPARED_KEYS = ('fb', 'validator_return', 'validator_ok', 'failed_field', 'mode',
-                 'compare_equal', 'redraw', 'composes', 'flushes', 'mcu_errors', 'fault')
+                 'compare_equal', 'redraw', 'composes', 'flushes', 'mcu_errors', 'alias_reads',
+                 'fault')
 
 
-def equivalence(stock_image, states, patch=None):
-    """Trigger-off check: patched output equals stock for every state."""
+def equivalence(stock_image, states, patch=None, flash_alias=True):
+    """Trigger-off check: patched output equals stock for every state.
+
+    A state where both sides fault is not a comparison of outputs, so it is
+    counted in stock_faults and left out of states_compared. With the default
+    flash alias at 0 no state is expected to fault; alias_read_states counts
+    the states whose stock run read the alias (NULL glyph descriptor)."""
     patch = patch or HistogramPatch(stock_image)
-    stock = zs.Ex1840Renderer(stock_image)
-    patched = zs.Ex1840Renderer(stock_image, patch=patch)
-    mismatches, faults, redraws = [], 0, 0
+    stock = zs.Ex1840Renderer(stock_image, flash_alias=flash_alias)
+    patched = zs.Ex1840Renderer(stock_image, patch=patch, flash_alias=flash_alias)
+    mismatches, faults, redraws, alias_states = [], 0, 0, 0
     for number, payload in enumerate(states):
         if has_signature(payload):
             raise ValueError('equivalence state %d carries the signature' % number)
         a, b = run_pair(stock, patched, payload)
         faults += 'fault' in a
+        alias_states += bool(a.get('alias_reads'))
         redraws += bool(a.get('redraw'))
         if any(a.get(k) != b.get(k) for k in COMPARED_KEYS):
             mismatches.append(number)
-    return dict(states=len(states), mismatches=mismatches, stock_faults=faults,
+    return dict(states=len(states), states_compared=len(states) - faults,
+                mismatches=mismatches, stock_faults=faults, alias_read_states=alias_states,
                 stock_redraws=redraws, byte4_values=len({s[4] for s in states}),
                 spare_bytes_nonzero=all(all(s[o] for o in SPARE_BYTES) for s in states),
                 patched_image_sha256=patch.sha256)
@@ -582,7 +590,7 @@ def histogram_check(stock_image, fields, count=40, seed=0x4849, patch=None):
     for number in range(count):
         if number % 4 == 0 or base is None:
             base = bytes(random_valid_payload(rng, fields))
-            for o in (0x5B, 0x5C, 0x5D):     # avoid the stock fault combination
+            for o in (0x5B, 0x5C, 0x5D):     # avoid the NULL glyph-descriptor combination
                 if base[o] in (11, 12):
                     base = base[:o] + b'\xff' + base[o + 1:]
         bins = [rng.randrange(16) for _ in range(BINS)]

@@ -232,15 +232,23 @@ class Ex1840Renderer:
     """Original ex1840 top-display handler in Unicorn. State persists between
     frames, so the native change compare decides whether a frame redraws."""
 
-    def __init__(self, image, patch=None):
+    def __init__(self, image, patch=None, flash_alias=True):
         """image is the stock ex1840; patch (z72_shoulder_patch.HistogramPatch)
-        supplies an in-memory patched copy of that same image to execute."""
+        supplies an in-memory patched copy of that same image to execute.
+
+        flash_alias maps a read-only copy of the executed image at 0x00000000.
+        The glyph lookup 0x0802D2B0 returns 0 for some digit codes (11/12 in
+        0x5B-0x5D) and 0x0802D3A4 then reads a descriptor at address 0..7. A
+        Cortex-M MCU with flash at 0x08000000 normally aliases boot memory
+        (flash) at 0, so those reads return vector-table bytes instead of
+        faulting [I]. Reads of the alias are counted per frame as alias_reads.
+        flash_alias=False leaves 0 unmapped, so such frames raise UcError."""
         self.image = load_ex1840_bytes(image)
         self.patch = patch
         if patch is not None and patch.base_sha256 != EX_IMAGE_SHA:
             raise ValueError('Patch was not built from the supported ex1840 image')
         from unicorn import (Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
-                             UC_PROT_READ, UC_PROT_EXEC, UC_HOOK_CODE)
+                             UC_PROT_READ, UC_PROT_EXEC, UC_HOOK_CODE, UC_HOOK_MEM_READ)
         from unicorn import arm_const
         self.A = arm_const
         word = lambda address: struct.unpack_from('<I', self.image, address - EX_BASE)[0]
@@ -253,6 +261,10 @@ class Ex1840Renderer:
         uc.mem_write(EX_BASE, self.image if patch is None else patch.image)
         uc.mem_protect(EX_BASE, EX_SIZE, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(SRAM, SRAM_SIZE)
+        self.flash_alias = flash_alias
+        if flash_alias:
+            uc.mem_map(0, EX_SIZE, UC_PROT_READ)
+            uc.mem_write(0, self.image if patch is None else patch.image)
         self.calls = 0
         entries = [struct.unpack_from('<4I', self.image, STARTUP_TABLE - EX_BASE + 16 * i)
                    for i in range(8)]
@@ -290,6 +302,11 @@ class Ex1840Renderer:
                 self.trace[{AFTER_VALIDATOR: 'validator', AFTER_MODE: 'mode',
                             AFTER_COMPARE: 'compare'}[address]] = r0
 
+        def alias_read(uc, access, address, size, value, user):
+            self.trace['alias_reads'] = self.trace.get('alias_reads', 0) + 1
+
+        if flash_alias:
+            uc.hook_add(UC_HOOK_MEM_READ, alias_read, begin=0, end=EX_SIZE - 1)
         for address in (EVENT_POST, ERROR_POST):
             uc.hook_add(UC_HOOK_CODE, post, begin=address, end=address)
         for address in (CLEAR_COMPOSE, FLUSH, AFTER_VALIDATOR, AFTER_MODE, AFTER_COMPARE):
@@ -335,7 +352,8 @@ class Ex1840Renderer:
                     redraw=t.get('composes', 0) > 0, composes=t.get('composes', 0),
                     flushes=t.get('flushes', 0),
                     mcu_errors=['0x%04x:0x%08x' % tuple(e) for e in t.get('errors', [])],
-                    events_suppressed=len(t.get('events', [])))
+                    events_suppressed=len(t.get('events', [])),
+                    alias_reads=t.get('alias_reads', 0))
 
     def evidence(self):
         patch = {} if self.patch is None else dict(patch=self.patch.evidence())
@@ -343,7 +361,8 @@ class Ex1840Renderer:
                     ex1840_image_sha256=EX_IMAGE_SHA, initialized_data_sha256=self.data_sha256,
                     width=WIDTH, height=HEIGHT, format='1bpp row-major MSB-first, 1 = lit',
                     framebuffer=hex(NATIVE_FB), validated_fields=FIELD_COUNT,
-                    full_mcu_emulated=False, rtos=False, panel_transfer_modelled=False)
+                    full_mcu_emulated=False, rtos=False, panel_transfer_modelled=False,
+                    flash_alias_at_0=self.flash_alias)
 
 
 def lit_pixels(fb):
