@@ -52,3 +52,9 @@ The Z 7II machine and local decode/load-check tools are independent modified
 work by tylermcm, based on WonderLantern z7-qemu, under GPL-2.0-or-later.
 JKWTCN z7ii-extensions is a separately licensed MIT reference; no reference
 source, encoding tables, firmware or keys are vendored by this port.
+
+The passive shoulder (top-display) SPI0 observer in `qemu/nikon-z7-shoulder.h`
+and its tag-4 test cases are ported from ExMikuPro's contribution to
+WonderLantern z7-qemu (pull request #5, merge 03c06c1), GPL-2.0-or-later.
+The Z 7II port extends it with frame-completion reporting and tag-1
+classification; no ex1610/ex1840 code, font, icon or captured frame is bundled.

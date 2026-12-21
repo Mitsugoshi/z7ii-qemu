@@ -17,8 +17,23 @@ import time
 import probe
 from rsp import Remote
 from z72_firmware import MASTER_SHA, MASTER_SIZE
+import z72_shoulder
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def private_path(path):
+    """Guest output must stay out of tracked files: refuse unignored repo paths."""
+    path = Path(path).resolve()
+    try:
+        path.relative_to(ROOT)
+    except ValueError:
+        return path
+    ignored = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', str(path)],
+                             stderr=subprocess.DEVNULL)
+    if ignored.returncode == 1:  # 128: not a Git checkout; nothing can be staged
+        raise ValueError(f'{path} is inside the repository and not ignored; use .local/')
+    return path
 
 
 def free_port():
@@ -28,8 +43,11 @@ def free_port():
 
 
 class Boot:
-    def __init__(self, master, output):
-        self.output = output.resolve()
+    def __init__(self, master, output, shoulder_frames=None):
+        # Passive top-display capture needs the diagnostic EX MCU test peer:
+        # without a peer MAIN sends no SPI0 traffic at all.
+        self.shoulder_frames = private_path(shoulder_frames) if shoulder_frames else None
+        self.output = private_path(output)
         self.output.mkdir(parents=True, exist_ok=False)
         self.events = []
         self.remote = self.process = None
@@ -46,6 +64,10 @@ class Boot:
         self.record(kind='identity', build=manifest, firmware_sha256=MASTER_SHA,
                     assisted=True, code_patched=False, second_expeed='absent')
         env = dict(os.environ, Z7_MMIO_QUIET='1')
+        if self.shoulder_frames:
+            env.update(Z7_SHOULDER_OBSERVE='1', Z7_EXMCU_TEST_DEVICE='1')
+            self.record(kind='shoulder_capture', observer='passive SPI0', peer='diagnostic EX MCU test device',
+                        frames=str(self.shoulder_frames))
         if manifest.get('native_runtime_path'):
             env['PATH'] = manifest['native_runtime_path']+os.pathsep+env['PATH']
         port = free_port()
@@ -298,6 +320,25 @@ class Boot:
         self.record(kind='menu_open_returned', registers=self.remote.registers())
         self.screenshot('menu-top-level-gui')
 
+    def shoulder_resync(self, modes):
+        """Diagnostic native call: MAIN's EX model update API with a mode.
+
+        0x107397ce forwards (flags, mode) to the EX model service method
+        0x1052eb8a, the same path MAIN's EX link state machine calls with
+        flags 1 at link-up. The top-display model (0x1077e90e) marks itself
+        dirty only when the mode differs from the stored one, so each mode
+        change sends one tag-4 frame and a repeated mode sends nothing.
+        This is HLE of a native caller, not a modeled camera event.
+        """
+        for mode in modes:
+            before = len(self.shoulder_frames_so_far())
+            self.call(f'EX model update mode {mode}', 0x107397ce | 1, bytes(16), [1, mode])
+            self.call('settle EX send', 0x103dc538, bytes(16), [200])
+            after = len(self.shoulder_frames_so_far())
+            self.record(kind='shoulder_resync', mode=mode, frames_before=before, frames_after=after,
+                        native_entry='0x107397ce', diagnostic_call=True)
+            print('Shoulder resync mode', mode, 'frames', before, '->', after, flush=True)
+
     def close(self):
         if getattr(self, 'monitor', None):
             self.monitor.close()
@@ -311,6 +352,21 @@ class Boot:
                 self.process.kill()
                 self.process.wait()
         self.console.close()
+        if self.shoulder_frames:
+            self.shoulder_summary()
+
+    def shoulder_frames_so_far(self):
+        self.console.flush()
+        return z72_shoulder.read_log(self.output/'qemu.log')[0]
+
+    def shoulder_summary(self):
+        frames, rejected = z72_shoulder.read_log(self.output/'qemu.log')
+        summary = z72_shoulder.write_frames(frames, self.shoulder_frames)
+        self.record(kind='shoulder_frames', path=str(self.shoulder_frames), frames=summary['frames'],
+                    valid=summary['valid'], tags=summary['tags'],
+                    distinct_payloads=summary['distinct_payloads'], rejected_lines=rejected)
+        print('Shoulder frames', summary['frames'], 'valid', summary['valid'], 'tags', summary['tags'],
+              '->', self.shoulder_frames, flush=True)
 
     def screenshot(self, name):
         from interactive import ppm_png
@@ -334,6 +390,12 @@ def main():
     parser.add_argument('--menu-cursor', type=int, choices=range(7), help='diagnostic saved tab selection, not key navigation (requires --menu-probe)')
     parser.add_argument('--menu-input-probe', action='store_true',
                         help='WIP native navigation with diagnostic zero-field panel record')
+    parser.add_argument('--shoulder-frames', type=Path, metavar='PATH',
+                        help='enable the passive top-display observer and EX MCU test peer; '
+                             'write every channel-8 SPI0 frame MAIN sends to PATH (+ PATH.json)')
+    parser.add_argument('--shoulder-resync', type=int, nargs='+', metavar='MODE', choices=range(8),
+                        help='after boot/keys, call the native EX model update with each mode 0..7 '
+                             '(diagnostic; requires --shoulder-frames)')
     parser.add_argument('--keys', nargs='+',
                         choices=['menu', 'left', 'right', 'up', 'down', 'ok'],
                         help='AO press/release sequence (requires --menu-input-probe)')
@@ -346,7 +408,9 @@ def main():
         parser.error('--menu-input-probe is separate from --menu-probe/--menu-cursor')
     if args.keys and not args.menu_input_probe:
         parser.error('--keys requires --menu-input-probe')
-    boot = Boot(args.master, args.output)
+    if args.shoulder_resync and not args.shoulder_frames:
+        parser.error('--shoulder-resync requires --shoulder-frames')
+    boot = Boot(args.master, args.output, shoulder_frames=args.shoulder_frames)
     try:
         if args.menu_input_probe:
             boot.menu_input_probe(args.keys or [])
@@ -354,6 +418,8 @@ def main():
             boot.menu_probe(output_services=args.output_services, menu_cursor=args.menu_cursor)
         else:
             boot.boot_to_gui()
+        if args.shoulder_resync:
+            boot.shoulder_resync(args.shoulder_resync)
     except Exception as error:
         boot.record(kind='failure', error_type=type(error).__name__, error=str(error),
                     incomplete_call=probe.ACTIVE_FIXTURE, registers=boot.remote.registers(),

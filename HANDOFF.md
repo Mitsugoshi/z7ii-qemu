@@ -1,5 +1,26 @@
 # Z 7II C 1.70 QEMU checkpoint
 
+## Top-display milestone 1 - passive frame capture
+
+PASSED in the assisted emulator; no camera was involved. ExMikuPro's passive
+SPI0 shoulder observer (WonderLantern z7-qemu PR #5) is ported, with its
+attribution kept. It reports every channel-8 frame. `tools/z72_boot.py
+--shoulder-frames PATH` enables it and the EX MCU test peer, then writes the
+raw 256-byte frames and a JSON summary. `tools/z72_shoulder.py` parses them, and
+`tools/z72_firmware.py` now also extracts and verifies `ex1840.bin`.
+
+MAIN sends one tag-4 frame at boot [C]. Changes made in the native menu (image
+quality, secondary slot) do not resend it [C], and neither do the
+shoulder_countdown setters [C]. The EX manager task does not run in the assisted
+state [I]. Calling the native EX model update `0x107397ce(1, mode)` with a new
+mode resends one frame each time [C]; the payload is unchanged because the
+per-mode table is 0xff. `--shoulder-resync` wraps this call.
+
+Details, addresses and limits: docs/z7ii.md, "Top-display milestone 1".
+Evidence: `.local/shoulder/` (ignored). Checks: native rebuild, `sh tests/run.sh`
+(including the new C observer contracts and 6 parser tests), and the publication
+audit.
+
 ## Milestone 4 - r5 host and three full modules loaded
 
 Milestone 4 PASSED in the assisted emulator. Reviewed WIP 8398875: its nine-line

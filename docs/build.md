@@ -42,7 +42,7 @@ step. The tar extraction uses Python's data filter. Upstream EDK2 links to
 external host headers are omitted; this build does not build those ROMs.
 A completion marker distinguishes a complete extraction from an interrupted one.
 
-`qemu/prepare_source.py` copies four emulator sources into `hw/arm`, adds the
+`qemu/prepare_source.py` copies the emulator sources and headers into `hw/arm`, adds the
 machine's Kconfig/Meson entries and applies three narrow ARM core adjustments.
 It checks the upstream version and expected source text instead of silently
 patching unknown code. Re-running the builder is incremental. A new QEMU version

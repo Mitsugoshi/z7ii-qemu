@@ -9,6 +9,8 @@ Run `sh tests/run.sh` on the prepared Linux host. This export passed:
 | Python unit tests | 11 passed | RAW input validation, CFA channel selection, levels, little-endian storage and padding |
 | C renderer contracts | 270 passed | Synthetic path formats, fills, YUV storage, chroma, transparent source-over, strokes, caps, joins and bounds |
 | C ISP contracts | 398 passed | Synthetic black/white RAW, padding, invalid dimensions, cache invalidation and recomputation |
+| C shoulder observer contracts | Passed | Synthetic SPI0 framing, tag-1/tag-4 classification, checksum, trailer, gaps and resets (Z 7II top-display milestone 1) |
+| Z 7II top-display parser | 6 Python tests | Synthetic frames, checksum, observer log lines and raw frame files |
 | ASan / UBSan | No diagnostics in the above C runs | Host pixel modules in those cases |
 | Cold QEMU 10.2.4 build | Passed locally | Integration, compiler and linkage |
 | Firmware-free QMP smoke | Passed locally | Display machine realization, status query and clean quit |

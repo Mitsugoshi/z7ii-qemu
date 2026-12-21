@@ -143,3 +143,97 @@ the baseline/native-menus builds. Use just the first six for starlight-view's
 first Setup row. Read HANDOFF.md for precise assistance, filesystem scope and
 captured comparisons. These are GPU-surface screenshots; LCD scanout remains
 unverified. Settings writes are unavailable and no camera/card is involved.
+
+## Top-display milestone 1: passive frame capture
+
+Claims are marked [C] confirmed in this emulator or the owner's image, or
+[I] inferred. None of this has been tested on a camera.
+
+### What was added
+
+- `qemu/nikon-z7-shoulder.h`: ExMikuPro's passive SPI0 observer from WonderLantern
+  z7-qemu PR #5, with its notice kept. It never drives FIFOs, ACKs or IRQs. The
+  Z 7II port reports every completed 256-byte frame on channel 8, not only valid
+  tag-4 snapshots. It also classifies tag 1 (20 bytes) and tag 4 (112 bytes).
+  `Z7_SHOULDER_OBSERVE=1` turns it on for the graphics profiles. QEMU then prints
+  `Z7_SHOULDER_WIRE ... index channel route length tag sum trailer valid vtime_ns
+  data=<512 hex>`. Valid tag-4 frames also keep the upstream `Z7_SHOULDER_FRAME`
+  line.
+- `tools/z72_shoulder.py`: a strict parser for those log lines and for raw frame
+  files. A raw frame file is a series of 256-byte frames with a JSON summary
+  beside it.
+- `tools/z72_boot.py --shoulder-frames PATH` (also in `z72_host.py`): turns on the
+  observer and the diagnostic EX MCU test peer (`Z7_EXMCU_TEST_DEVICE=1`). After
+  the run it writes every channel-8 frame to PATH and a summary to PATH.json. It
+  refuses a path inside the checkout unless Git ignores that path, so use `.local/`.
+- `tools/z72_boot.py --shoulder-resync MODE...`: a diagnostic native call that
+  makes MAIN send more frames (details below).
+- `tools/z72_firmware.py` now also writes `ex1840.bin` from the same package. This
+  is the EX/top-display MCU member `ex1840_013000`, version 01.30.00, loaded at
+  `0x08000000`. The member is 524,290 bytes and its CRC-16/XMODEM is zero. The
+  tool checks its SHA-256 `cb10af00...`, then strips the 2-byte trailer, giving
+  image SHA-256 `1c1c0aed...`. The planned code cave `0x08054000..0x0805ffff`
+  (sector 6) is all zero in the owner's image [C].
+
+```
+python tools/z72_firmware.py --package <Z7_2_0170.bin> --reference <z7ii-extensions>
+python tools/z72_boot.py --output .local/shoulder/run01 --shoulder-frames .local/shoulder/run01/frames.bin \
+    --menu-input-probe --keys left down right down down down down down down ok down ok --shoulder-resync 1 1 0
+python tools/z72_shoulder.py --frames .local/shoulder/run01/frames.bin
+```
+
+Without a peer MAIN sends no SPI0 traffic at all [C], so the capture flag always
+turns on the test peer. That peer is a diagnostic stub, not ex1840.
+
+### Observed frames
+
+- Boot [C]: MAIN sends exactly one top-display frame. It is a channel 8, route 2,
+  length 112, tag 4 snapshot; the byte sum is 255 and the trailer is 1/1. It goes
+  out at about 0.78 s virtual time, before the first boot checkpoint `0x1020018c`,
+  so it comes from MAIN's own startup and not from any assistance call. Its payload
+  is the "unset" record (mostly 0x00/0xff). In the earlier Unicorn ex1840
+  replay this frame drew a blank panel, with 0 lit pixels [C, survey scratch]. No tag-1 frame was seen.
+- Call chain for that frame [C, breakpoints]: the EX link state machine
+  (`0x106d109a`) calls `0x1061d482` -> `0x107397ce`. That calls the EX model service
+  object `0xb18a87d8`, vtable +0x34 = `0x1052eb8a(flags=1, mode=0)`. It calls each
+  model's update hook; the top-display model's hook is `0x1077e90e`. Next comes the
+  send pass `0x1052e62a`, which sends only dirty models. After that come the getter
+  `0x1077ea00`, the EX send `0x102054fe`, the channel-8 dispatcher `0x10430190` and
+  the tag-4 packer `0x1043028e`. The packer reads the record at `0xb18a890c` and
+  writes the snapshot to `0xb25db134`.
+- These do not cause a resend [C]:
+  - Changing real settings through the native menu with the milestone-3 key path.
+    Secondary slot function changed Overflow -> Backup, and Image quality changed
+    NORM -> BASIC*; both changes were confirmed in GPU screenshots. The record at
+    `0xb18a890c` stayed byte-identical.
+  - The shoulder_countdown setters `0x106cf611(0x14, 1)` and
+    `0x1034ffad(0x1b49, 15 s)`.
+  - Settling for 2000 ticks.
+  - `Z7_EXMCU_NO_LENS=1`. This stops the roughly 350 channel-13 lens retries but
+    changes nothing on channel 8.
+
+  No model service method was hit during any post-boot fixture or settle [C]. The
+  setters only store a value, mark it dirty and set event flag 0x40 on object
+  `0xb25d8720`. The EX manager task that would consume that flag and refresh the
+  models does not run in this assisted state [I].
+- What does cause a resend [C]: `0x1077e90e` marks the top-display model dirty only
+  when `flags & 1` is set and `mode` differs from the stored byte `0xb18a88a4`.
+  So each `--shoulder-resync` call with a new mode sends exactly one more tag-4
+  frame, and calling again with the same mode sends nothing. For example, modes
+  1, 1, 0 give 1 -> 2 -> 2 -> 3 frames. This held after the plain boot and after
+  the menu-input probe. The mode selects a byte from the per-mode table
+  `0xb18a88b8` for record +3 (snapshot byte 8). In the assisted state that table
+  is all 0xff, so the resent payload is identical to the boot frame [C]. The table
+  is probably the panel drive/contrast per power mode, loaded from settings [I].
+  MAIN itself calls this path on EX link-state changes [I].
+
+These findings do not show how a natural camera refreshes the top display. Two
+pieces are missing: the EX manager task, and the property notifications that the
+shooting application would send. Until those are modelled or assisted, real
+settings cannot reach the frame. A histogram data path therefore needs one of
+two approaches: a module-driven send, or injection of synthetic frames (plan M5).
+
+Private evidence (ignored): `.local/shoulder/m1-final/` (boot, image-quality
+change, resync 1/1/0 -> 3 frames), `boot01`, `menu01`, `iq01`/`iq02` (menu
+changes, no resend), `nolens01` (setters), `resync01`-`05`, `trace01`/`trace02`,
+`first01`/`first02` (call-chain breakpoints).
