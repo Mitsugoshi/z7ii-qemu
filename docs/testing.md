@@ -12,6 +12,8 @@ Run `sh tests/run.sh` on the prepared Linux host. This export passed:
 | C shoulder observer contracts | Passed | Synthetic SPI0 framing, tag-1/tag-4 classification, checksum, trailer, gaps and resets (Z 7II top-display milestone 1) |
 | Z 7II top-display parser and render contracts | 12 Python tests | Synthetic frames, checksum, observer log lines, raw frame files, PNG encoding, ex1840 identity checks, missing Unicorn, private output paths |
 | Z 7II ex1840 replay (firmware-gated) | 4 Python tests, skipped unless `Z72_EX1840` is set | Your own ex1840 in Unicorn on a synthetic snapshot: validator pass/fail, redraw on change only, non-blank framebuffer; structure only, no pixel hashes |
+| Z 7II top-display frame builder and Thumb encoder | 15 Python tests | Field table, spare/forbidden bytes, wire framing, spec errors, CLI, bin packing, the independent histogram reference, the M4a state matrix, hand-checked encodings; Capstone/Keystone cross-checks when installed |
+| Z 7II histogram patch (firmware-gated) | 6 Python tests, skipped unless `Z72_EX1840` is set | Field ranges re-derived from your ex1840's checkers, patch confinement, trigger-off equivalence over 320 states, histogram pages against the Python reference, redraw sequence, demo render |
 | ASan / UBSan | No diagnostics in the above C runs | Host pixel modules in those cases |
 | Cold QEMU 10.2.4 build | Passed locally | Integration, compiler and linkage |
 | Firmware-free QMP smoke | Passed locally | Display machine realization, status query and clean quit |
@@ -54,9 +56,11 @@ does not pretend that visual inspection runs in public CI.
 
 Set `Z72_EX1840` to your decoded `ex1840.bin` (from `tools/z72_firmware.py`) or to
 the package member, install Unicorn (`pip install unicorn`), and run
-`sh tests/run.sh`. Without both, the four replay tests are skipped. They check
-the validator result, redraw counts and that pixels are lit. No firmware pixels
-or render hashes are stored in the repository.
+`sh tests/run.sh`. Without both, the four replay tests and the six histogram
+patch tests are skipped. They check the validator result, redraw counts, that
+pixels are lit, and that the in-memory patch equals stock pixel for pixel when
+its signature is absent and an independent Python drawing when it is present.
+No firmware pixels or render hashes are stored in the repository.
 
 ## What to record
 

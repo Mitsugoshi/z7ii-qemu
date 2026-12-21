@@ -1,5 +1,24 @@
 # Z 7II C 1.70 QEMU checkpoint
 
+## Top-display milestone 3 - synthetic frames and histogram research patch
+
+PASSED in Unicorn function replay; nothing was flashed and no camera was used.
+`tools/z72_shoulder_inject.py` builds valid tag-4 frames from JSON or `--set`
+using the 65 checker ranges (re-derived from the image in a gated test).
+Injection is offline only, because QEMU has no ex1840 core. `z72_shoulder.py
+--patch histogram` patches the user's ex1840 in memory: a compositor hook
+`0x0802D198` and a compare hook `0x0802C328` jump to our own Thumb code in the
+zero cave `0x08054000`. With 'H','G',1 in bytes 0x01-0x03 it draws a 64-bin
+histogram in rows 0-25 over the stock screen (rows 26-95 stay stock), and
+payload changes redraw. Trigger-off output equals stock over 400 states,
+including byte 4 = 0..255 and non-zero noise in all 44 spare bytes [C].
+Histogram pages equal an independent Python drawing [C]. The raw research
+image goes only to an ignored directory; no container is written.
+
+Details: docs/z7ii.md, "Top-display milestone 3". Evidence: `.local/shoulder/m3-*`
+(ignored). Checks: `sh tests/run.sh` with and without `Z72_EX1840`, the CLI
+equivalence run (also via `--package`), and the publication audit.
+
 ## Top-display milestone 2 - render with the original ex1840 code
 
 PASSED in Unicorn function replay; no camera was involved. `tools/z72_shoulder.py

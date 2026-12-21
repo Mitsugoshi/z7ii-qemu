@@ -24,6 +24,10 @@ checked by SHA-256. No firmware, font or framebuffer is embedded here.
 This is function-level replay, not MCU emulation: no RTOS, no panel timing.
 Event posting is suppressed and error posts are recorded. Rendered PNGs are
 Nikon firmware output: keep them private (ignored paths only).
+
+--inject/--set build synthetic frames offline (z72_shoulder_inject.py).
+--patch histogram renders with an in-memory research patch of ex1840
+(z72_shoulder_patch.py); it never writes an update container.
 """
 import argparse
 import binascii
@@ -228,8 +232,13 @@ class Ex1840Renderer:
     """Original ex1840 top-display handler in Unicorn. State persists between
     frames, so the native change compare decides whether a frame redraws."""
 
-    def __init__(self, image):
+    def __init__(self, image, patch=None):
+        """image is the stock ex1840; patch (z72_shoulder_patch.HistogramPatch)
+        supplies an in-memory patched copy of that same image to execute."""
         self.image = load_ex1840_bytes(image)
+        self.patch = patch
+        if patch is not None and patch.base_sha256 != EX_IMAGE_SHA:
+            raise ValueError('Patch was not built from the supported ex1840 image')
         from unicorn import (Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS,
                              UC_PROT_READ, UC_PROT_EXEC, UC_HOOK_CODE)
         from unicorn import arm_const
@@ -241,7 +250,7 @@ class Ex1840Renderer:
             raise ValueError('Unexpected display handler literal')
         uc = self.uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.mem_map(EX_BASE, EX_SIZE)
-        uc.mem_write(EX_BASE, self.image)
+        uc.mem_write(EX_BASE, self.image if patch is None else patch.image)
         uc.mem_protect(EX_BASE, EX_SIZE, UC_PROT_READ | UC_PROT_EXEC)
         uc.mem_map(SRAM, SRAM_SIZE)
         self.calls = 0
@@ -329,7 +338,8 @@ class Ex1840Renderer:
                     events_suppressed=len(t.get('events', [])))
 
     def evidence(self):
-        return dict(renderer='original ex1840 01.30.00 display handler 0x0802dfac',
+        patch = {} if self.patch is None else dict(patch=self.patch.evidence())
+        return dict(renderer='original ex1840 01.30.00 display handler 0x0802dfac', **patch,
                     ex1840_image_sha256=EX_IMAGE_SHA, initialized_data_sha256=self.data_sha256,
                     width=WIDTH, height=HEIGHT, format='1bpp row-major MSB-first, 1 = lit',
                     framebuffer=hex(NATIVE_FB), validated_fields=FIELD_COUNT,
@@ -357,12 +367,13 @@ def framebuffer_png(fb, scale=1):
             + chunk(b'IDAT', zlib.compress(b''.join(rows), 9)) + chunk(b'IEND', b''))
 
 
-def render_frames(frames, renderer, output, scale=4):
+def render_frames(frames, renderer, output, scale=4, framebuffers=None):
     """Render every valid tag-4 frame in send order into output.
 
     Writes shoulder-NNN.png (128x96), shoulder-NNN-<scale>x.png, shoulder-NNN.json
     and shoulder-render.json. NNN is the frame's position in the capture.
-    Frames that are invalid or not tag 4 are listed as skipped.
+    Frames that are invalid or not tag 4 are listed as skipped. If framebuffers
+    is a list, each rendered framebuffer is appended to it.
     """
     output = private_path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -378,6 +389,8 @@ def render_frames(frames, renderer, output, scale=4):
             continue
         result = renderer.handle(frame.payload)
         fb = result.pop('fb')
+        if framebuffers is not None:
+            framebuffers.append(fb)
         stem = 'shoulder-%03d' % number
         files = {stem + '.png': framebuffer_png(fb)}
         if scale != 1:
@@ -403,12 +416,58 @@ def render_capture(frames_path, ex1840, output, scale=4):
     return render_frames(read_frames(frames_path), Ex1840Renderer(load_ex1840(ex1840)), output, scale)
 
 
+def write_patched_image(patch, directory):
+    """Write the in-memory research image (no CRC trailer, no update name) and
+    its description into an ignored directory. Not a flashable container."""
+    directory = private_path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    image = directory / 'ex1840-histogram-research.img'
+    image.write_bytes(patch.image)
+    report = dict(patch.evidence(), file=image.name,
+                  note='raw 512 KiB image for emulation only; no package member, '
+                       'no CRC trailer, never flash', listing=patch.listing.splitlines())
+    (directory / 'ex1840-histogram-research.json').write_text(json.dumps(report, indent=2) + '\n')
+    return image
+
+
+def _parse_set(text):
+    key, sep, value = text.partition('=')
+    if not sep:
+        raise argparse.ArgumentTypeError('expected OFFSET=VALUE')
+    try:
+        return int(key, 0), int(value, 0)
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected integers in OFFSET=VALUE') from None
+
+
+def _parse_bins(text):
+    try:
+        bins = [int(v, 0) for v in text.split(',')]
+    except ValueError:
+        raise argparse.ArgumentTypeError('expected 64 comma-separated values') from None
+    if len(bins) != 64 or not all(0 <= v <= 15 for v in bins):
+        raise argparse.ArgumentTypeError('expected 64 comma-separated values 0..15')
+    return bins
+
+
+def _set_spec(pairs, bins):
+    import z72_shoulder_inject as zi
+    frame = dict(fields={}, spare={}, unvalidated={})
+    for offset, value in pairs:
+        group = ('fields' if offset in zi.FIELDS else 'spare' if offset in zi.SPARE_BYTES
+                 else 'unvalidated')
+        frame[group][offset] = value
+    if bins is not None:
+        frame['histogram'] = dict(bins=bins)
+    return frame
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--log', type=Path, help='QEMU log containing Z7_SHOULDER_WIRE lines')
-    parser.add_argument('--frames', type=Path, required=True,
-                        help='raw frame file to write (with --log) or to summarize/render')
+    parser.add_argument('--frames', type=Path,
+                        help='raw frame file to write (with --log/--inject/--set) or to summarize/render')
     parser.add_argument('--render', type=Path, metavar='DIR',
                         help='render valid tag-4 frames with the original ex1840 code into DIR')
     source = parser.add_mutually_exclusive_group()
@@ -418,13 +477,90 @@ def main():
     parser.add_argument('--reference', type=Path, help='reference checkout for --package (z72_firmware.py)')
     parser.add_argument('--scale', type=int, default=4, choices=range(1, 17), metavar='1..16',
                         help='extra scaled PNG per frame (default 4; 1 writes only 128x96)')
+    synth = parser.add_argument_group('synthetic frames (offline; see z72_shoulder_inject.py)')
+    synth.add_argument('--inject', type=Path, metavar='SPEC',
+                       help='build frames from a JSON description instead of a capture')
+    synth.add_argument('--set', type=_parse_set, action='append', metavar='OFF=VAL',
+                       help='build one frame from a blank state with this byte set (repeatable)')
+    synth.add_argument('--histogram', type=_parse_bins, metavar='B0,..,B63',
+                       help="with --set: add the 'H','G',1 signature and these 64 4-bit bins")
+    synth.add_argument('--allow-invalid', action='store_true',
+                       help='allow field values outside the validator ranges')
+    synth.add_argument('--describe-fields', action='store_true',
+                       help='print the 65 validated fields and the spare bytes, then exit')
+    research = parser.add_argument_group('research patch (in memory; never a flashable file)')
+    research.add_argument('--patch', choices=['histogram'],
+                          help='render with the in-memory histogram-page patch of ex1840')
+    research.add_argument('--patched-image', type=Path, metavar='DIR',
+                          help='with --patch: also write the raw research image to an ignored DIR')
+    research.add_argument('--equivalence', type=int, metavar='N',
+                          help='with --patch: trigger-off check over N>=300 states (M4a), then exit')
+    research.add_argument('--demo', type=Path, metavar='DIR',
+                          help='with --patch: render the histogram demo sequence into DIR, then exit')
     a = parser.parse_args()
+    if a.describe_fields:
+        import z72_shoulder_inject as zi
+        print(zi.describe_fields())
+        return
     if a.package and not a.reference:
         parser.error('--package requires --reference')
+    if (a.patched_image or a.equivalence is not None or a.demo) and not a.patch:
+        parser.error('--patched-image, --equivalence and --demo require --patch histogram')
+    if a.equivalence is not None and a.equivalence < 300:
+        parser.error('--equivalence needs at least 300 states')
+    if a.histogram is not None and not a.set:
+        a.set = []
+    built = a.inject or a.set is not None
+    if sum(map(bool, (a.log, built))) > 1:
+        parser.error('use only one of --log, --inject or --set')
+    if not (a.log or built or a.frames or a.equivalence is not None or a.demo or a.patched_image):
+        parser.error('nothing to do: give --frames, --log, --inject, --set, --demo or --equivalence')
+    if a.log and not a.frames:
+        parser.error('--log requires --frames')
+    if a.patch and (a.log or built or a.frames) and not a.render:
+        parser.error('--patch with frames needs --render DIR')
+    for path in (a.render, a.demo, a.patched_image):
+        if path:
+            private_path(path)
+
+    def stock_image():
+        return (ex1840_from_package(a.package, a.reference) if a.package
+                else load_ex1840(a.ex1840))
+
+    if a.patch and not (a.log or built or a.frames):
+        import z72_shoulder_patch as zp
+        image = stock_image()
+        patch = zp.HistogramPatch(image)
+        if a.patched_image:
+            print('Research image (emulation only):', write_patched_image(patch, a.patched_image))
+        if a.equivalence is not None:
+            import z72_shoulder_inject as zi
+            report = zp.equivalence(image, zp.equivalence_states(zi.field_values(), a.equivalence), patch)
+            report['histogram'] = zp.histogram_check(image, zi.field_values(), patch=patch)
+            print(json.dumps(report, indent=2))
+            if report['mismatches'] or any(report['histogram'][k] for k in (
+                    'reference_mismatches', 'status_rows_mismatches', 'missed_redraws')):
+                raise SystemExit(1)
+        if a.demo:
+            import z72_shoulder_inject as zi
+            summary = zi.render_demo(image, patch, a.demo, a.scale)
+            print(json.dumps({k: v for k, v in summary.items() if k != 'records'}, indent=2))
+        return
+
     if a.log:
         frames, rejected = read_log(a.log)
         summary = write_frames(frames, private_path(a.frames))
         summary['rejected_lines'] = rejected
+    elif built:
+        import z72_shoulder_inject as zi
+        try:
+            spec = zi.load_spec(a.inject) if a.inject else _set_spec(a.set, a.histogram)
+            frames = zi.frames_from_spec(spec, a.allow_invalid)
+        except ValueError as error:
+            parser.error(str(error))
+        summary = (write_frames(frames, private_path(a.frames)) if a.frames
+                   else dict(frames=len(frames), records=[f.summary() for f in frames]))
+        summary['synthetic'] = True
     else:
         frames = read_frames(a.frames)
         summary = dict(frames=len(frames), records=[f.summary() for f in frames])
@@ -433,9 +569,14 @@ def main():
         print(f'#{f.index} ch={f.channel} route={f.route} len={f.length} tag={f.tag} '
               f'sum={f.checksum:02x} trailer={f.trailer[0]}/{f.trailer[1]} valid={int(f.valid)}')
     if a.render:
-        image = (ex1840_from_package(a.package, a.reference) if a.package
-                 else load_ex1840(a.ex1840))
-        result = render_frames(frames, Ex1840Renderer(image), a.render, a.scale)
+        image = stock_image()
+        patch = None
+        if a.patch:
+            import z72_shoulder_patch as zp
+            patch = zp.HistogramPatch(image)
+            if a.patched_image:
+                print('Research image (emulation only):', write_patched_image(patch, a.patched_image))
+        result = render_frames(frames, Ex1840Renderer(image, patch=patch), a.render, a.scale)
         for r in result['records']:
             if r['rendered']:
                 print(f"shoulder-{r['frame']:03d} validator_ok={int(r['validator_ok'])} "

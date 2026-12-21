@@ -347,3 +347,143 @@ Private evidence (ignored): `.local/shoulder/m2-render-m1/`,
 `.local/shoulder/m2-render-pkg/` (the same frames, with ex1840 extracted from the
 package in memory), and `.local/shoulder/m2-boot01/` (shoulder PNGs next to the
 GPU screenshots).
+
+## Top-display milestone 3: synthetic frames and the histogram research patch
+
+Claims are marked [C] confirmed in this replay or the owner's image, or [I]
+inferred. Everything here is Unicorn function replay of ex1840. Nothing was
+flashed or run on a camera, and no update container or package member is
+written. The emulator says nothing about update acceptance, MCU recovery,
+RTOS stack use or panel timing.
+
+### Synthetic frames (`tools/z72_shoulder_inject.py`)
+
+- `FIELDS` lists the 65 validated offsets and the values each checker accepts.
+  The values were found by calling every checker (table `0x2000EA88`) on all
+  256 values; the firmware-gated test re-derives them from your image and
+  compares [C]. Ranges: tag 0x00 = 4; flags 0-1; selectors 0-2, 0-3, 0-4, 0-5
+  or 0-8; digits 0-9 and 255, some also 11 (0x13, 0x1D, 0x1E, 0x5B, 0x5D,
+  0x67) or 11-12 (0x5C); hex 0-15 and 255 (0x21, 0x22); 0x66 0-9 without
+  blank; 0x08 and 0x5E any value. `--describe-fields` prints the table.
+- The 'area' column is where a field's pixels changed over 400 random valid
+  states [C]. Meanings (shutter, aperture, battery, shots remaining) are [I]:
+  they are read off the rendered layout, not from MAIN's model.
+- Spec keys: `fields` (range-checked; `--allow-invalid` to test the
+  validator), `spare` (only the 44 always-zero bytes; 0x04, 0x08 and 0x0A are
+  refused with the reason), `unvalidated` (MAIN-written 0x04, 0x06, 0x41),
+  `histogram` (signature plus 64 bins), `base` (`blank` = digits 255, rest 0;
+  `zero`; `previous`, the default after the first frame) and `repeat`. Frames
+  are sealed 256-byte channel-8 route-2 wire frames with trailer 1/1, written in
+  the capture format, and render through the same `--render` path.
+- `--set OFF=VAL` (repeatable) and `--histogram B0,..,B63` build one frame from
+  the command line.
+- Injection is **offline only**. QEMU has no ex1840 core: the EX test peer only
+  answers MAIN's link, and the observer is read-only, so nothing in QEMU would
+  consume an injected tag-4 frame. Putting bytes into MAIN's own snapshot also
+  does not work: the packer clears the buffer and rebuilds it from the model
+  record on every send [C, milestone 1 trace]. That needs the MAIN module hook
+  (plan M5a).
+
+### Histogram patch (`tools/z72_shoulder_patch.py`, `--patch histogram`)
+
+Built in memory from your verified ex1840 01.30.00 image, never from a file in
+the repository:
+
+| Site | Change |
+|---|---|
+| `0x0802D198` compositor entry, 6 bytes | `b.w 0x08054000` + `nop` |
+| `0x0802C328` change compare, 4 bytes | `b.w` to the compare hook in the cave |
+| `0x08054000` cave, 256 bytes | hook code, two literals, the 32 bin offsets |
+
+- Before patching, the tool checks that sector 6 from `0x08054000` to
+  `0x0805FFFF` is all zero, that the two literals behind the displaced
+  prologues are the accessor table `0x2000E984` and the field-offset table
+  `0x2000E940`, and that the displaced instructions are `push.w {r4-r8,lr}; ldr
+  r6,[pc,#0xd0]` and `push {r4,r5,lr}; ldr r5,[pc,#0x20]` [C]. Only those
+  callers exist: one `b.w` to the compositor (`0x0802C61A`) and one `bl` to the
+  compare (`0x0802E00A`) [C, direct branches only]. Sector 7 (version marker and
+  footer) is unchanged, and ex1840's own startup and initialized-data hash still
+  pass on the patched image [C].
+- The cave is assembled by a small built-in Thumb encoder from the listing in
+  `cave_listing()`. No Nikon bytes are copied: the displaced stock instructions
+  are written as mnemonics and re-encoded. Tests check hand-known encodings and
+  decode the cave with Capstone; Keystone 0.9.2 assembles the same listing to the
+  identical 256 bytes [C].
+- **Trigger:** bytes 0x01, 0x02, 0x03 = 'H', 'G', 1. Stock MAIN never writes
+  them [C, plan section 2]. Any other value, including 'H','G' with page 2,
+  runs the stock path.
+- **What stays visible (design choice):** the hook first calls the stock
+  compositor, so the full status screen is composed. Then it clears rows 0-25
+  only and draws the histogram there: 64 bars, 2 px wide, height `v + v//2`
+  (0-22 px), baseline on row 25. Rows 26-95 stay stock pixel for pixel [C]. That
+  keeps the middle row (including the battery icon), the ISO row and the bottom
+  row (release mode, shots remaining, the card message such as "CE") visible.
+  The hidden top band holds fields 0x0C-0x14 and 0x18-0x22 (shutter/aperture
+  digits and their markers) [C]. This was chosen over "fall back when a warning
+  field is set" because no field is yet known to mean "warning" [I]. A warning
+  drawn only in the top band (for example an error code in the shutter digits)
+  would be hidden while the page is on [I]; the MAIN module would have to drop
+  the signature in that case.
+- **Bins:** 64 x 4 bits in the 32 always-zero bytes 0x26-0x2B, 0x33-0x37,
+  0x3B-0x3F, 0x42-0x47, 0x53-0x57, 0x5F-0x63, two per byte, high nibble first.
+- **Compare patch:** if the current or the previous state carries the
+  signature, bytes 0x00-0x6F are compared and any difference redraws.
+  Otherwise the stock compare runs. So bin-only changes redraw, a repeat does
+  not, and removing the signature redraws the stock screen [C].
+- Stack: the histogram path pushes 20 bytes before calling the stock
+  compositor. The display task's stack size is still not checked [I].
+- `--patched-image DIR` writes the raw 512 KiB image
+  (`ex1840-histogram-research.img`, no CRC trailer, no update name) and a JSON
+  description including the listing, only to an ignored directory. It is for
+  emulation; never flash it.
+
+### M4a equivalence and histogram reference [C]
+
+`z72_shoulder.py --patch histogram --equivalence N` (N >= 300) and the gated
+tests run stock and patched ex1840 side by side through the whole display
+handler, with state carried between frames:
+
+- **Signature absent:** 400 states (also 300 and 320 in other runs). Snapshot
+  byte 4 takes every value 0-255. Every one of the 44 spare bytes holds a random
+  non-zero value. Bytes 0x06 and 0x41 are random, and the set includes exact
+  repeats and spare-only changes. Framebuffer, validator result, mode, compare
+  result, redraw, compose/flush counts and MCU errors are identical in every
+  state: 0 mismatches.
+  - 23 of the 400 random states fault in stock code (Unicorn unmapped read) and
+    fault identically when patched. The faulting states need a digit value of 11
+    or 12 in 0x5B-0x5D together with particular 0x59/0x5A selectors. Whether
+    MAIN can produce that combination is unknown [I].
+- **Signature present:** 40 random valid states with random bins. Each page
+  equals `reference_page()`, which draws the bars pixel by pixel in Python over
+  the stock frame, and rows 26-95 equal stock. Every bin change redraws, and the
+  validator passes.
+- Captured MAIN frames (`m1-final`) render identically with the patch: one
+  blank redraw, then no redraws.
+- The same check passes with ex1840 extracted from the package in memory
+  (`--package ... --reference ...`).
+
+### Demo
+
+```
+python tools/z72_shoulder.py --describe-fields
+python tools/z72_shoulder.py --set 0x10=4 --histogram "$(python3 -c "print(','.join(['8']*64))")" \
+    --frames .local/shoulder/x/frames.bin --render .local/shoulder/x --patch histogram
+python tools/z72_shoulder.py --inject .local/shoulder/m3-inject/spec.json \
+    --render .local/shoulder/m3-inject/patched --patch histogram
+python tools/z72_shoulder.py --patch histogram --equivalence 400
+python tools/z72_shoulder.py --patch histogram --demo .local/shoulder/m3-demo \
+    --patched-image .local/shoulder/m3-image
+```
+
+The demo has 10 frames: a status screen, five histograms (one repeated), a
+status change under the page, page id 2, then the signature removed. It writes
+`patched/` and `stock/` frame PNGs, `demo-sheet.png` (top row patched, bottom
+row stock) and `demo.json`. Result [C]: 9 patched redraws against 3 stock. The
+repeat does not redraw. Page 2 and the final frame equal stock exactly.
+
+Still open: the MAIN side (module hook at `0x10205532`, forced sends, a
+histogram source), the read set of the spare bytes outside the display handler,
+handler modes 1-3, the display task's stack margin, panel smear at 2-4 Hz, and
+every flash gate in the plan. Rendering with the patch from `z72_boot.py
+--shoulder-render` is not wired; render the capture afterwards with
+`z72_shoulder.py --frames ... --render ... --patch histogram`.

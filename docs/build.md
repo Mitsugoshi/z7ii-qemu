@@ -24,8 +24,9 @@ python tools/build.py --jobs 4
 ```
 
 Optional: `python -m pip install unicorn` (2.1.4 tested) for the Z 7II top-display
-replay (`tools/z72_shoulder.py --render`, `--shoulder-render`). Nothing else
-needs it.
+replay (`tools/z72_shoulder.py --render`, `--patch`, `--shoulder-render`).
+Nothing else needs it. Capstone and Keystone, if installed, are used only by
+two cross-check tests of the histogram patch's built-in Thumb encoder.
 
 QEMU configure may install its pinned Meson/pycotap Python build dependencies.
 A cold build therefore needs network access even if the QEMU archive is local.

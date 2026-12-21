@@ -63,3 +63,7 @@ The ex1840 function replay in `tools/z72_shoulder.py` is ported from
 WonderLantern z6-qemu), GPL-2.0-or-later, and adapted to the Z 7II display
 handler, validator and change compare. It runs only the user's own ex1840
 image, checked by SHA-256; no firmware bytes, fonts or rendered pixels are included.
+The synthetic frame builder (`tools/z72_shoulder_inject.py`) and the research
+histogram patch with its Thumb encoder (`tools/z72_shoulder_patch.py`) are
+original to this repository; the patch is assembled from its own listing and
+applied in memory to the user's image only.
