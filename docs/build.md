@@ -23,6 +23,10 @@ python -m pip install -r requirements.txt
 python tools/build.py --jobs 4
 ```
 
+Optional: `python -m pip install unicorn` (2.1.4 tested) for the Z 7II top-display
+replay (`tools/z72_shoulder.py --render`, `--shoulder-render`). Nothing else
+needs it.
+
 QEMU configure may install its pinned Meson/pycotap Python build dependencies.
 A cold build therefore needs network access even if the QEMU archive is local.
 For an offline build, prepare those dependencies and the archive beforehand;

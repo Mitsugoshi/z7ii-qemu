@@ -18,13 +18,13 @@ import probe
 
 class Host(Boot):
 
-    def __init__(self, master, output, host, module, shoulder_frames=None):
+    def __init__(self, master, output, host, module, shoulder_frames=None, shoulder_render=None):
         target = host.read_bytes()
         if hashlib.sha256(target).hexdigest() != '49d8526e6d3f872660ab408887ff62a51b4170aae650e24e5af4baf2ed4a8bc3':
             raise ValueError('Requires exact published C 1.70-r5 master')
         self.module = module.read_bytes()
         validate_module(self.module)
-        super().__init__(master, output, shoulder_frames=shoulder_frames)
+        super().__init__(master, output, shoulder_frames=shoulder_frames, shoulder_render=shoulder_render)
         self.record(kind='module-identity', sha256=hashlib.sha256(self.module).hexdigest(), size=len(self.module))
         base = master.read_bytes() + bytes(len(target) - master.stat().st_size)
         ranges = []
@@ -166,8 +166,11 @@ def main():
     parser.add_argument('--keys', nargs='*', default=['left', 'down', 'down', 'down', 'down', 'right'], choices=['left', 'right', 'up', 'down', 'ok', 'menu'])
     parser.add_argument('--shoulder-frames', type=Path, metavar='PATH',
                         help='capture channel-8 top-display SPI0 frames to PATH (see z72_boot.py)')
+    parser.add_argument('--shoulder-render', type=Path, nargs='?', const=Path(__file__).resolve().parents[1]/'.local/z72/ex1840.bin',
+                        metavar='EX1840', help='render captured frames to shoulder-NNN.png (see z72_boot.py)')
     args = parser.parse_args()
-    boot = Host(args.master, args.output, args.host, args.module, shoulder_frames=args.shoulder_frames)
+    boot = Host(args.master, args.output, args.host, args.module, shoulder_frames=args.shoulder_frames,
+                shoulder_render=args.shoulder_render)
     try:
         boot.menu_input_probe([])
         diagnostics = boot.load_host()

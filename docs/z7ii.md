@@ -192,7 +192,7 @@ turns on the test peer. That peer is a diagnostic stub, not ex1840.
   out at about 0.78 s virtual time, before the first boot checkpoint `0x1020018c`,
   so it comes from MAIN's own startup and not from any assistance call. Its payload
   is the "unset" record (mostly 0x00/0xff). In the earlier Unicorn ex1840
-  replay this frame drew a blank panel, with 0 lit pixels [C, survey scratch]. No tag-1 frame was seen.
+  replay this frame drew a blank panel, with 0 lit pixels [C; reproduced by the milestone-2 tool]. No tag-1 frame was seen.
 - Call chain for that frame [C, breakpoints]: the EX link state machine
   (`0x106d109a`) calls `0x1061d482` -> `0x107397ce`. That calls the EX model service
   object `0xb18a87d8`, vtable +0x34 = `0x1052eb8a(flags=1, mode=0)`. It calls each
@@ -237,3 +237,113 @@ Private evidence (ignored): `.local/shoulder/m1-final/` (boot, image-quality
 change, resync 1/1/0 -> 3 frames), `boot01`, `menu01`, `iq01`/`iq02` (menu
 changes, no resend), `nolens01` (setters), `resync01`-`05`, `trace01`/`trace02`,
 `first01`/`first02` (call-chain breakpoints).
+
+## Top-display milestone 2: render with the original ex1840 code
+
+Claims are marked [C] confirmed in this emulator or the owner's image, or
+[I] inferred. None of this has been tested on a camera, and the PNGs are
+replays of MCU functions, not a photographed panel.
+
+### What was added
+
+- `tools/z72_shoulder.py --render DIR`: replays each valid tag-4 snapshot through
+  the original ex1840 01.30.00 code in Unicorn. The replay is ported from
+  WonderLantern z7-qemu `tools/shoulder_display.py` (ExMikuPro, PR #5), which came
+  from z6-qemu. Per frame it runs:
+  1. receive `0x0802BC38`, then publish `0x0802E074`. The tool checks that the
+     published state at `0x20018AD4` equals the payload plus its u16 length.
+  2. the native display handler `0x0802DFAC`. This is the whole handler, not just
+     the compositor: the 65-field validator `0x0802BCB4`, the panel-setting step
+     for byte 8, the mode switch on byte 0x0A and, in mode 0, the change compare
+     `0x0802C328`. When the compare finds a change, it runs clear+compose
+     `0x0802C604` into the native framebuffer `0x20018BB8`, copies the state to the
+     previous-state buffer and calls the flush `0x0802D9A4` [C].
+- MCU state carries over between frames, so a frame that repeats the previous
+  validated fields does not redraw. This matches the native code [C].
+- Event posting `0x080214FE` is skipped, because no MCU RTOS runs. Error posts
+  `0x0802146C` are recorded. Peripherals are plain RAM, so panel transfer time,
+  RTOS stack use and reentrancy are not modelled.
+- Outputs (in an ignored directory only; repository paths that Git does not
+  ignore are refused):
+  - `shoulder-NNN.png`: 128x96 grayscale, lit pixel = white.
+  - `shoulder-NNN-4x.png`: the same, scaled (`--scale 1..16`, default 4).
+  - `shoulder-NNN.json`: the report for that frame. Fields:
+    - `validator_return`, `validator_ok`, `failed_field`
+    - `mode`, `compare_equal`, `redraw`, `composes`, `flushes`
+    - `mcu_errors`, `lit_pixels`
+    - payload, framebuffer and PNG SHA-256 hashes
+    - observer index and virtual time
+  - `shoulder-render.json`: a summary of all frames.
+
+  NNN is the frame's position in the capture. Invalid frames and tag-1 frames are
+  listed as skipped.
+- Firmware input follows `tools/z72_firmware.py`. The default `--ex1840` is
+  `.local/z72/ex1840.bin`, which that tool extracts from the user's package. You
+  can also pass the package member itself (with its CRC trailer), or
+  `--package <Z7_2_0170.bin> --reference <z7ii-extensions>` to extract ex1840 in
+  memory. Two SHA-256 pins are checked:
+  - the member, `EX_MEMBER_SHA` `cb10af00...`, plus its CRC
+  - the image, `EX_IMAGE_SHA` `1c1c0aed...`
+
+  The tool also checks the startup table, the initialized-data hash, the accessor
+  table and the handler literals before it runs anything.
+- `tools/z72_boot.py --shoulder-render [EX1840]` (also on `z72_host.py`) turns on
+  capture. If `--shoulder-frames` is not given, it writes
+  `<output>/shoulder-frames.bin`. When QEMU exits, it renders into the run
+  directory next to the GPU screenshots and records a `shoulder_render` event in
+  `evidence.json`. ex1840 and Unicorn are checked before QEMU starts.
+- Unicorn (`pip install unicorn`; 2.1.4 was used) is needed only for rendering.
+  It is not in `requirements.txt`, and CI does not use it.
+
+```
+python tools/z72_shoulder.py --frames .local/shoulder/m1-final/frames.bin --render .local/shoulder/m2-render-m1
+python tools/z72_boot.py --output .local/shoulder/m2-boot01 --shoulder-render \
+    --menu-input-probe --keys left down --shoulder-resync 1 0
+Z72_EX1840=.local/z72/ex1840.bin sh tests/run.sh   # also runs the ex1840 replay tests
+```
+
+### Results
+
+- The validator returns `state[0x70]` (0x70) when all 65 fields pass. Otherwise
+  it returns the offset of the first failing field, and posts error `0x426A` with
+  `value | offset << 24`. It skips that post when the same field failed last time.
+  The handler ignores the result and draws anyway [C].
+- The 65 validated offsets are read at run time from `0x2000E940` and their
+  checkers from `0x2000EA88`. Brute-forcing each checker on the owner's image
+  gives these ranges [C]:
+  - digit fields 0-9, plus 255 for blank (a few also allow 11 or 12)
+  - flags 0-1
+  - selectors 0-3, 0-4, 0-5 or 0-8
+  - byte 0x39 0-2 and byte 0x66 0-9
+  - bytes 0x08 and 0x5E accept any value
+- The spare bytes `0x01-0x03` and `0x26-0x2B` are not among the validated
+  offsets [C].
+- The change compare loops over the same 65 offsets. It ignores index 2 (byte
+  0x08), which the handler applies separately through `0x0802DEB8` [C]. A frame
+  that changes only spare bytes (the planned 'H','G',page signature and bins)
+  passes the validator but does not redraw [C]. This is why the histogram plan
+  needs the compare patch.
+- Captured MAIN frames [C]: three tag-4 frames, from `.local/shoulder/m1-final`
+  and from the new run `m2-boot01` (boot, then resync modes 1 and 0):
+  - All three pass the validator (return 0x70) with no MCU errors.
+  - The boot frame redraws, because its byte 0 (4) differs from the zeroed
+    previous state. It composes a blank panel: 0 lit pixels.
+  - The two resent frames are byte-identical to the boot frame. They compare
+    equal and do not redraw.
+  - The "unset" record keeps every digit at 255 (blank) and every flag at 0.
+    That explains the blank panel [I].
+- Synthetic snapshot [C]: a self-made state (digits 1-9, flags 1, selectors 2;
+  see `synthetic_snapshot()` in the tests) passes the validator and redraws once.
+  It lights 3,035 pixels, with all three horizontal thirds of the panel drawn
+  (the test checks more than 500 in total and more than 50 per third).
+  - Repeating it does not redraw.
+  - Changing the drawn digit at 0x11 redraws and changes pixels.
+  - Changing byte 0x0C to 9 fails the validator at 0x0C and posts `0x426A`.
+
+  Changing digit 0x10 or 0x1D redraws but leaves the pixels unchanged with these
+  flags. Those fields are not drawn in this layout [C].
+
+Private evidence (ignored): `.local/shoulder/m2-render-m1/`,
+`.local/shoulder/m2-render-pkg/` (the same frames, with ex1840 extracted from the
+package in memory), and `.local/shoulder/m2-boot01/` (shoulder PNGs next to the
+GPU screenshots).

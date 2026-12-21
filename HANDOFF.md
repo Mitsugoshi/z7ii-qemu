@@ -1,5 +1,27 @@
 # Z 7II C 1.70 QEMU checkpoint
 
+## Top-display milestone 2 - render with the original ex1840 code
+
+PASSED in Unicorn function replay; no camera was involved. `tools/z72_shoulder.py
+--render DIR` replays captured tag-4 snapshots through ex1840's own receive,
+publish and display handler `0x0802DFAC`. The handler includes the 65-field
+validator, the change-driven redraw and the native 128x96 framebuffer. The tool
+writes `shoulder-NNN.png` (1:1 and scaled) and a JSON report per frame into an
+ignored directory. `z72_boot.py`/`z72_host.py --shoulder-render` renders after
+the run, next to the GPU PNGs. ex1840 comes from the user's package through
+`z72_firmware.py` and is checked against its pinned SHA-256; Unicorn is optional.
+
+All captured MAIN frames pass the validator [C]. The boot frame redraws a blank
+panel, because every field is unset [C]. The identical resent frames do not
+redraw [C]. A synthetic snapshot draws a full status screen [C]. A change to
+spare bytes only (signature or bins) does not redraw on stock ex1840 [C], so the
+compare patch is still needed.
+
+Details: docs/z7ii.md, "Top-display milestone 2". Evidence: `.local/shoulder/m2-*`
+(ignored). Checks: `sh tests/run.sh` (16 shoulder Python tests, 4 of them gated
+by `Z72_EX1840`, run here), a real boot with `--shoulder-render`, and the
+publication audit.
+
 ## Top-display milestone 1 - passive frame capture
 
 PASSED in the assisted emulator; no camera was involved. ExMikuPro's passive

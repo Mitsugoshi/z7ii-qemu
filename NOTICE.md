@@ -58,3 +58,8 @@ and its tag-4 test cases are ported from ExMikuPro's contribution to
 WonderLantern z7-qemu (pull request #5, merge 03c06c1), GPL-2.0-or-later.
 The Z 7II port extends it with frame-completion reporting and tag-1
 classification; no ex1610/ex1840 code, font, icon or captured frame is bundled.
+The ex1840 function replay in `tools/z72_shoulder.py` is ported from
+`tools/shoulder_display.py` in the same contribution (itself ported from
+WonderLantern z6-qemu), GPL-2.0-or-later, and adapted to the Z 7II display
+handler, validator and change compare. It runs only the user's own ex1840
+image, checked by SHA-256; no firmware bytes, fonts or rendered pixels are included.

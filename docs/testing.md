@@ -10,7 +10,8 @@ Run `sh tests/run.sh` on the prepared Linux host. This export passed:
 | C renderer contracts | 270 passed | Synthetic path formats, fills, YUV storage, chroma, transparent source-over, strokes, caps, joins and bounds |
 | C ISP contracts | 398 passed | Synthetic black/white RAW, padding, invalid dimensions, cache invalidation and recomputation |
 | C shoulder observer contracts | Passed | Synthetic SPI0 framing, tag-1/tag-4 classification, checksum, trailer, gaps and resets (Z 7II top-display milestone 1) |
-| Z 7II top-display parser | 6 Python tests | Synthetic frames, checksum, observer log lines and raw frame files |
+| Z 7II top-display parser and render contracts | 12 Python tests | Synthetic frames, checksum, observer log lines, raw frame files, PNG encoding, ex1840 identity checks, missing Unicorn, private output paths |
+| Z 7II ex1840 replay (firmware-gated) | 4 Python tests, skipped unless `Z72_EX1840` is set | Your own ex1840 in Unicorn on a synthetic snapshot: validator pass/fail, redraw on change only, non-blank framebuffer; structure only, no pixel hashes |
 | ASan / UBSan | No diagnostics in the above C runs | Host pixel modules in those cases |
 | Cold QEMU 10.2.4 build | Passed locally | Integration, compiler and linkage |
 | Firmware-free QMP smoke | Passed locally | Display machine realization, status query and clean quit |
@@ -48,6 +49,14 @@ native screenshot showed `1/30`, `ISO AUTO 3200`, black text/icon outlines and
 the red no-card indicator over the generated color bars/ramp. The screenshot
 and firmware-dependent result remain local and are not shipped. This document
 does not pretend that visual inspection runs in public CI.
+
+## Firmware-gated top-display replay
+
+Set `Z72_EX1840` to your decoded `ex1840.bin` (from `tools/z72_firmware.py`) or to
+the package member, install Unicorn (`pip install unicorn`), and run
+`sh tests/run.sh`. Without both, the four replay tests are skipped. They check
+the validator result, redraw counts and that pixels are lit. No firmware pixels
+or render hashes are stored in the repository.
 
 ## What to record
 

@@ -18,22 +18,9 @@ import probe
 from rsp import Remote
 from z72_firmware import MASTER_SHA, MASTER_SIZE
 import z72_shoulder
+from z72_shoulder import private_path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def private_path(path):
-    """Guest output must stay out of tracked files: refuse unignored repo paths."""
-    path = Path(path).resolve()
-    try:
-        path.relative_to(ROOT)
-    except ValueError:
-        return path
-    ignored = subprocess.run(['git', '-C', str(ROOT), 'check-ignore', '-q', str(path)],
-                             stderr=subprocess.DEVNULL)
-    if ignored.returncode == 1:  # 128: not a Git checkout; nothing can be staged
-        raise ValueError(f'{path} is inside the repository and not ignored; use .local/')
-    return path
 
 
 def free_port():
@@ -43,11 +30,16 @@ def free_port():
 
 
 class Boot:
-    def __init__(self, master, output, shoulder_frames=None):
+    def __init__(self, master, output, shoulder_frames=None, shoulder_render=None):
         # Passive top-display capture needs the diagnostic EX MCU test peer:
         # without a peer MAIN sends no SPI0 traffic at all.
-        self.shoulder_frames = private_path(shoulder_frames) if shoulder_frames else None
         self.output = private_path(output)
+        if shoulder_render and not shoulder_frames:
+            shoulder_frames = self.output/'shoulder-frames.bin'
+        self.shoulder_frames = private_path(shoulder_frames) if shoulder_frames else None
+        # Validate ex1840 and Unicorn before booting, not after a long run.
+        self.shoulder_renderer = (z72_shoulder.Ex1840Renderer(z72_shoulder.load_ex1840(shoulder_render))
+                                  if shoulder_render else None)
         self.output.mkdir(parents=True, exist_ok=False)
         self.events = []
         self.remote = self.process = None
@@ -354,6 +346,8 @@ class Boot:
         self.console.close()
         if self.shoulder_frames:
             self.shoulder_summary()
+        if self.shoulder_renderer:
+            self.shoulder_render()
 
     def shoulder_frames_so_far(self):
         self.console.flush()
@@ -367,6 +361,18 @@ class Boot:
                     distinct_payloads=summary['distinct_payloads'], rejected_lines=rejected)
         print('Shoulder frames', summary['frames'], 'valid', summary['valid'], 'tags', summary['tags'],
               '->', self.shoulder_frames, flush=True)
+
+    def shoulder_render(self):
+        """Replay the captured frames through the original ex1840 handler.
+
+        PNGs land in the run directory next to the GPU screenshots."""
+        summary = z72_shoulder.render_frames(z72_shoulder.read_frames(self.shoulder_frames),
+                                             self.shoulder_renderer, self.output)
+        self.record(kind='shoulder_render', renderer=summary['evidence'], rendered=summary['rendered'],
+                    redraws=summary['redraws'], validator_failures=summary['validator_failures'],
+                    report=str(self.output/'shoulder-render.json'),
+                    view='original ex1840 function replay; panel transfer and camera unverified')
+        print('Shoulder PNGs', summary['rendered'], 'redraws', summary['redraws'], '->', self.output, flush=True)
 
     def screenshot(self, name):
         from interactive import ppm_png
@@ -393,6 +399,11 @@ def main():
     parser.add_argument('--shoulder-frames', type=Path, metavar='PATH',
                         help='enable the passive top-display observer and EX MCU test peer; '
                              'write every channel-8 SPI0 frame MAIN sends to PATH (+ PATH.json)')
+    parser.add_argument('--shoulder-render', type=Path, nargs='?', const=ROOT/'.local/z72/ex1840.bin',
+                        metavar='EX1840',
+                        help='render captured top-display frames with the original ex1840 code (Unicorn) '
+                             'into the output directory as shoulder-NNN.png; EX1840 defaults to '
+                             '.local/z72/ex1840.bin from z72_firmware.py; implies capture')
     parser.add_argument('--shoulder-resync', type=int, nargs='+', metavar='MODE', choices=range(8),
                         help='after boot/keys, call the native EX model update with each mode 0..7 '
                              '(diagnostic; requires --shoulder-frames)')
@@ -408,9 +419,10 @@ def main():
         parser.error('--menu-input-probe is separate from --menu-probe/--menu-cursor')
     if args.keys and not args.menu_input_probe:
         parser.error('--keys requires --menu-input-probe')
-    if args.shoulder_resync and not args.shoulder_frames:
-        parser.error('--shoulder-resync requires --shoulder-frames')
-    boot = Boot(args.master, args.output, shoulder_frames=args.shoulder_frames)
+    if args.shoulder_resync and not (args.shoulder_frames or args.shoulder_render):
+        parser.error('--shoulder-resync requires --shoulder-frames or --shoulder-render')
+    boot = Boot(args.master, args.output, shoulder_frames=args.shoulder_frames,
+                shoulder_render=args.shoulder_render)
     try:
         if args.menu_input_probe:
             boot.menu_input_probe(args.keys or [])
