@@ -138,7 +138,9 @@ directory; output includes private evidence.json, QEMU log and native GPU PNGs:
 python tools/z72_host.py --master <ORIGINAL_MASTER> --host <R5_MASTER> --module <PRIVATE_MODULE> --output <NEW_PRIVATE_RUN> --keys left down down down down right down down ok
 ```
 
-The first six keys reach Setup. The last three open Custom photo DISP pages for
+`--file GUEST_PATH HOST_PATH` exposes one more read-only card file, for
+example a module CFG record such as `B:\EXTENSIONS\TDHIST.CFG`; `--host-polls`
+waits longer for the host worker. The first six keys reach Setup. The last three open Custom photo DISP pages for
 the baseline/native-menus builds. Use just the first six for starlight-view's
 first Setup row. Read HANDOFF.md for precise assistance, filesystem scope and
 captured comparisons. These are GPU-surface screenshots; LCD scanout remains

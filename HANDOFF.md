@@ -1,5 +1,41 @@
 # Z 7II C 1.70 QEMU checkpoint
 
+## Top-display milestone 5a - test module hook runs in the emulator
+
+PASSED in the assisted emulator; no camera was used. The z7ii-extensions
+`--top-display-test` build (v0.39.4-tdh1, SHA-256 `9e2d822b...`) loads on the
+exact r5 host (v0.39.4 still targets r5, ABI 1): host status LOADED (11),
+module result 0. `z72_host.py` needed two fixes: newer modules call the file
+service path query `0x105bedc4` in settings init, which waited forever on the
+absent file-service task (now shimmed: "missing" `0x043a0084` [I]); and
+`--file GUEST HOST` exposes extra read-only card files (also `--host-polls`).
+The feature is turned on through its own CFG record (`B:\EXTENSIONS\TDHIST.CFG`,
+'TDH1', value 2 = test pattern), read by the module at startup [C].
+
+Results [C]: the module task installs both inline hooks (sites `0x10205532`
+and `0x106d0c3a` change, islands filled) and publishes the ramp every ~250 ms.
+Its forced-send request is gated by `z72_photo_capture_idle()`, which is false
+in the assisted state; with a recorded fixture byte (`0xb23f6a80` = 2) it posts
+0x40 about every 531 ms of virtual time (2 Hz plus the 50 ms task tick). The EX
+manager task does not run here, so each posted request is served by one HLE
+call of its batch dispatcher `0x106d0a52(0x40)`. Each batch ran hook B (top
+model marked dirty), Nikon's send pass, packer and hook A, and produced exactly
+one valid tag-4 frame with 'H','G',1 and the expected ramp phase. Frames via
+`0x107397ce` mode changes were also filled. In every frame only 0x01-0x03 and
+the 32 bin bytes differ from stock, plus wire byte 255 (checksum, recomputed
+by the transport, so the frames stay valid). With mode ON and no live source the
+frames went out unchanged (`skip_no_fresh_bins`). Writing the module's mode word
+to OFF over GDB (menu saves cannot write here) restored both call sites to the
+stock words; later frames were stock and did not pass through the hook. No
+guest exception. Rendering with `--patch histogram` shows the moving ramp;
+without the patch every frame renders identically to a no-module stock run
+(the MAIN record is unset, so that panel is blank). The new Setup row and its
+3-row page render natively.
+
+Not shown here: the real EX manager task waking on 0x40, live histogram
+sources (no live view), and a populated status record. Evidence and scripts:
+`.local/tdh/` (ignored), run `on01`, stock reference `stock01`.
+
 ## Top-display milestone 3 - synthetic frames and histogram research patch
 
 PASSED in Unicorn function replay; nothing was flashed and no camera was used.

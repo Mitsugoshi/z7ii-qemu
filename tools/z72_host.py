@@ -18,14 +18,21 @@ import probe
 
 class Host(Boot):
 
-    def __init__(self, master, output, host, module, shoulder_frames=None, shoulder_render=None):
+    def __init__(self, master, output, host, module, shoulder_frames=None, shoulder_render=None, files=()):
         target = host.read_bytes()
         if hashlib.sha256(target).hexdigest() != '49d8526e6d3f872660ab408887ff62a51b4170aae650e24e5af4baf2ed4a8bc3':
             raise ValueError('Requires exact published C 1.70-r5 master')
         self.module = module.read_bytes()
         validate_module(self.module)
+        # Extra read-only card files, e.g. a module CFG record: guest path -> bytes.
+        self.card = {'B:\\Z72APP.BIN': self.module}
+        for name, path in files:
+            self.card[name.upper()] = Path(path).read_bytes()
         super().__init__(master, output, shoulder_frames=shoulder_frames, shoulder_render=shoulder_render)
         self.record(kind='module-identity', sha256=hashlib.sha256(self.module).hexdigest(), size=len(self.module))
+        for name, data in self.card.items():
+            if data is not self.module:
+                self.record(kind='card-file', path=name, sha256=hashlib.sha256(data).hexdigest(), size=len(data))
         base = master.read_bytes() + bytes(len(target) - master.stat().st_size)
         ranges = []
         for off in range(0, len(target), 1024):
@@ -50,8 +57,11 @@ class Host(Boot):
         self.slot = int(self.call('virtual storage descriptor', 0x1034fe30, bytes(16), [64, 0])['return_r0'], 16)
         self.files = {}
         # Entry breakpoints: slot lookup, readiness, descriptor init/open/read/
-        # close, directory probe and write-open. All other files are absent.
-        self.fs = {0x10509394, 0x10495c1c, 0x104d3c00, 0x104d3c04, 0x104d3d82, 0x104d3c90, 0x104d3ef0, 0x105beb2a}
+        # close, directory probe, write-open and the file-service path status
+        # query (0x105bedc4, used by newer modules' settings init; the file
+        # service task is not running). All other files are absent.
+        self.fs = {0x10509394, 0x10495c1c, 0x104d3c00, 0x104d3c04, 0x104d3d82, 0x104d3c90, 0x104d3ef0, 0x105beb2a,
+                   0x105bedc4}
         self.original_receive = self.remote.receive
         self.remote.receive = self.receive
         for pc in self.fs:
@@ -89,9 +99,11 @@ class Host(Boot):
             elif pc == 0x104d3c04:
                 f = self.files.get(r[0], {})
                 detail['path'] = f.get('name')
-                valid = f.get('name', '').upper() == 'B:\\Z72APP.BIN'
+                data = self.card.get(f.get('name', '').upper())
+                valid = data is not None
                 if valid:
-                    self.write(r[0] + 24, struct.pack('<2I', len(self.module), 0))
+                    f['data'] = data
+                    self.write(r[0] + 24, struct.pack('<2I', len(data), 0))
                     f['position'] = 0
                 result = 0x43a0080 if valid else 0x43a0081
             elif pc == 0x104d3d82:
@@ -99,7 +111,7 @@ class Host(Boot):
                 kind, buffer, capacity = struct.unpack('<3I', self.remote.memory(r[1], 12))
                 assert kind == 1 and capacity == r[2] and (capacity <= 0x10001)
                 pos = f['position']
-                data = self.module[pos:pos + capacity]
+                data = f['data'][pos:pos + capacity]
                 self.write(buffer, data)
                 self.write(r[3], struct.pack('<I', len(data)))
                 f['position'] += len(data)
@@ -109,6 +121,11 @@ class Host(Boot):
                 result = 0x43a0080
             elif pc == 0x105beb2a:
                 result = 0xffffffff
+            elif pc == 0x105bedc4:
+                # Report the path as missing [I: status code inferred from the
+                # module's FILE_MISSING constant]; never the invalid-name code.
+                detail['path'] = self.cstr(r[0])
+                result = 0x043a0084
             self.record(kind='virtual-fs', pc=hex(pc), **detail)
             r[0] = result
             r[15] = r[14] & ~1
@@ -117,7 +134,7 @@ class Host(Boot):
             assert self.remote.command('G' + raw.hex()) == 'OK'
             self.remote.send('c')
 
-    def load_host(self):
+    def load_host(self, polls=20):
         self.call('native card workers create dormant', 0x102c112e)
         desc = int(self.call('native shutter descriptor', 0x103d3dfe, bytes(16), [0x10028])['return_r0'], 16)
         self.call('native shutter worker create dormant', 0x10228cf6, bytes(16), [desc])
@@ -136,7 +153,7 @@ class Host(Boot):
             self.write(0xb1811e40 + off, bytes([value]))
         self.record(kind='app-ready-fixture', source='GUI reached; remaining lifecycle flags supplied by diagnostic bootstrap')
         self.call('AUTOOP native initialization with r5 hook', 0x1044dfdc, bytes(16), [3])
-        for i in range(20):
+        for i in range(polls):
             anchor = self.word(0xb18aedb8)
             if anchor:
                 diag = list(struct.unpack('<36I', self.remote.memory(anchor + 48, 144)))
@@ -163,6 +180,9 @@ def main():
     parser.add_argument('--host', type=Path, required=True, help='decoded exact published r5 master, not a package')
     parser.add_argument('--module', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--file', nargs=2, action='append', default=[], metavar=('GUEST_PATH', 'HOST_PATH'),
+                        help='expose another read-only card file, e.g. B:\\EXTENSIONS\\TDHIST.CFG')
+    parser.add_argument('--host-polls', type=int, default=20, help='host-worker waits before giving up')
     parser.add_argument('--keys', nargs='*', default=['left', 'down', 'down', 'down', 'down', 'right'], choices=['left', 'right', 'up', 'down', 'ok', 'menu'])
     parser.add_argument('--shoulder-frames', type=Path, metavar='PATH',
                         help='capture channel-8 top-display SPI0 frames to PATH (see z72_boot.py)')
@@ -170,10 +190,10 @@ def main():
                         metavar='EX1840', help='render captured frames to shoulder-NNN.png (see z72_boot.py)')
     args = parser.parse_args()
     boot = Host(args.master, args.output, args.host, args.module, shoulder_frames=args.shoulder_frames,
-                shoulder_render=args.shoulder_render)
+                shoulder_render=args.shoulder_render, files=args.file)
     try:
         boot.menu_input_probe([])
-        diagnostics = boot.load_host()
+        diagnostics = boot.load_host(args.host_polls)
         print('HOST RESULT', diagnostics[-1], 'MODULE', diagnostics[-3], flush=True)
         if diagnostics[-1] != 11 or diagnostics[-3] != 0:
             raise RuntimeError('Host did not accept the module')
